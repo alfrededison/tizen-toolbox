@@ -17,6 +17,7 @@ var pkg = require('./pkg');
 var dl = require('./download');
 var tv = require('./tv');
 var signingLib = require('./signing');
+var sourcesLib = require('./sources');
 
 var VERSION = '1.1.0';
 var MAX_UPLOAD = 200 * 1024 * 1024;
@@ -67,6 +68,7 @@ function createInstallerServer(options) {
     var webDir = options.webDir || path.join(__dirname, '..', 'web');
     var port = options.port !== undefined ? options.port : 8093; // 0 picks a free port (tests)
     var sdbOpts = options.sdb || {};
+    var listApps = options.listApps || tv.listApps;
     var devInfoOpts = options.devInfo || {};
 
     var state = {
@@ -96,6 +98,11 @@ function createInstallerServer(options) {
     var signing = signingLib.createSigningStore(
         options.signingDir !== undefined ? options.signingDir : signingLib.findPrivateDir(signingLib.defaultCandidates(tv.ownPackageId())),
         options.ownSignatureFile !== undefined ? options.ownSignatureFile : signingLib.findOwnSignature(__dirname));
+
+    // Where each app installed from a GitHub release came from, for update
+    // checks. Kept beside the certificate folder, in the app's private storage.
+    var sources = sourcesLib.createSourceStore(options.sourcesFile !== undefined ? options.sourcesFile
+        : signing.dir ? path.join(path.dirname(signing.dir), 'sources.json') : null);
 
     // The TV's DUID, which a Samsung distributor certificate must list. Read
     // once over sdb (the REST API's "duid" is a different, UUID-style id).
@@ -257,7 +264,11 @@ function createInstallerServer(options) {
 
     // ---- install pipeline --------------------------------------------------
 
-    function installBuffer(buffer, source, force) {
+    // opts.release: the GitHub release the package was downloaded from, which
+    // becomes the app's saved source. opts.expectPackageId: the app this must
+    // be (an update), so another app in the same release is refused.
+    function installBuffer(buffer, source, force, opts) {
+        opts = opts || {};
         if (state.busy) {
             var busyErr = new Error('Another operation is in progress: ' + (state.current && state.current.what));
             busyErr.status = 409;
@@ -281,6 +292,11 @@ function createInstallerServer(options) {
             step('Package ' + info.packageId + ' "' + (info.name || '?') + '" v' + (info.version || '?') + ' (' + info.type + ')');
             if (!sdb.PKG_ID_RE.test(info.packageId)) {
                 throw new Error('Package id "' + info.packageId + '" is not a valid 10-character Tizen package id');
+            }
+            if (opts.expectPackageId && info.packageId !== opts.expectPackageId) {
+                var other = new Error('That release holds another app, ' + (info.name || '?') + ' (' + info.packageId + '), not ' + opts.expectPackageId + '. Nothing was installed.');
+                other.status = 422;
+                throw other;
             }
             if (keysError) {
                 throw new Error('The signing certificate on this TV cannot be opened (' + keysError.message + '). Upload it again, or remove it to install packages as they are.');
@@ -314,6 +330,7 @@ function createInstallerServer(options) {
             mkdirp(tmpDir);
             filePath = path.join(tmpDir, 'tbox-' + info.packageId + '.' + info.type);
             fs.writeFileSync(filePath, buffer);
+            if (opts.release) sourcePending(opts.release, info);
             step('Installing with vd_appinstall...');
             return sdb.install(filePath, info.packageId, {
                 port: sdbOpts.port,
@@ -358,6 +375,8 @@ function createInstallerServer(options) {
             };
             log(result.ok ? 'Installed ' + info.packageId + ' successfully.' : 'Install of ' + info.packageId + ' failed (see output above).');
             if (result.hint) log(result.hint);
+            if (opts.release) sourceSettled(opts.release, info, result.ok);
+            else if (result.ok) forgetReplaced(info);
             state.lastResult = summary;
             state.busy = false;
             state.current = null;
@@ -365,6 +384,7 @@ function createInstallerServer(options) {
         }).catch(function (err) {
             if (filePath) { try { fs.unlinkSync(filePath); } catch (e) { /* ignore */ } }
             log('Error: ' + err.message);
+            if (opts.release && info) sourceSettled(opts.release, info, false);
             state.lastResult = { ok: false, action: 'install', packageId: info && info.packageId, error: err.message, at: new Date().toISOString() };
             state.busy = false;
             state.current = null;
@@ -372,16 +392,21 @@ function createInstallerServer(options) {
         });
     }
 
-    function installFromUrl(input, force) {
+    // opts.asset: the file name to take when the release has several packages
+    // (the user's choice, or what a saved source installed last time).
+    function installFromUrl(input, force, opts) {
+        opts = opts || {};
         var url = String(input || '').trim();
         if (!url) return Promise.reject(Object.assign(new Error('Missing url'), { status: 400 }));
+        var from = null;
         var p;
         if (dl.RELEASE_SPEC_RE.test(url)) {
             log('Looking up the latest release of ' + url + ' on GitHub...');
             p = dl.resolveGitHubRelease(url, log).then(function (release) {
-                if (release.assets.length > 1) throw chooseError(release);
-                var asset = release.assets[0];
+                var asset = pickAsset(release, opts.asset);
+                if (!asset) throw chooseError(release, url);
                 log('Found ' + asset.name + ' (' + release.tag + ')');
+                from = { spec: url, repo: release.repo, tag: release.tag, asset: asset.name };
                 return asset.url;
             });
         } else {
@@ -390,7 +415,7 @@ function createInstallerServer(options) {
         return p.then(function (u) {
             log('Downloading ' + u);
             return dl.download(u, {}, log).then(function (buf) {
-                return installBuffer(buf, u, force);
+                return installBuffer(buf, u, force, { release: from, expectPackageId: opts.expectPackageId });
             });
         }).catch(function (err) {
             if (!state.busy && err.code !== 'CHOOSE_PACKAGE') log('Error: ' + err.message);
@@ -398,11 +423,19 @@ function createInstallerServer(options) {
         });
     }
 
+    // The release's only package, or the one with that file name; null when the
+    // user has to choose.
+    function pickAsset(release, name) {
+        if (release.assets.length === 1) return release.assets[0];
+        for (var i = 0; i < release.assets.length; i++) if (release.assets[i].name === name) return release.assets[i];
+        return null;
+    }
+
     // A release with several packages: nothing is installed, and the answer lists
-    // them so the client can ask which one and send its url back to /api/install-url.
-    // The message says how to pick, for clients that only show the error (when
-    // the file name can be written as owner/repo:name).
-    function chooseError(release) {
+    // them so the client can ask which one and repeat the request with its file
+    // name as "asset". The message says how to pick, for clients that only show
+    // the error (when the file name can be written as owner/repo:name).
+    function chooseError(release, spec) {
         var names = release.assets.map(function (a) { return a.name; });
         var where = 'Release ' + release.tag + ' of ' + release.repo;
         log(where + ' has ' + names.length + ' packages (' + names.join(', ') + '); waiting for a choice.');
@@ -411,8 +444,155 @@ function createInstallerServer(options) {
             '. Choose one' + (dl.RELEASE_SPEC_RE.test(example) ? ', e.g. ' + example : '') + '.');
         err.status = 300;
         err.code = 'CHOOSE_PACKAGE';
-        err.details = { repo: release.repo, tag: release.tag, choices: release.assets };
+        err.details = { spec: spec, repo: release.repo, tag: release.tag, choices: release.assets };
         return err;
+    }
+
+    // ---- GitHub sources ------------------------------------------------------
+
+    function sourceOf(release, info) {
+        var now = new Date().toISOString();
+        return {
+            id: info.packageId,
+            spec: release.spec,
+            repo: release.repo,
+            asset: release.asset,
+            tag: release.tag,
+            name: info.name || null,
+            version: info.version || null,
+            installedAt: now,
+            latest: { tag: release.tag, asset: release.asset, checkedAt: now },
+            checkError: null
+        };
+    }
+
+    // Updating the Installer itself may end this process before the install
+    // reports back, so its new source is written down first and settled by
+    // settleOwnSource() when the service starts again.
+    function sourcePending(release, info) {
+        if (info.packageId !== tv.ownPackageId()) return;
+        var s = sources.get(info.packageId) || { id: info.packageId, spec: release.spec };
+        s.pending = sourceOf(release, info);
+        sources.put(s);
+    }
+
+    function sourceSettled(release, info, ok) {
+        if (ok) {
+            sources.put(sourceOf(release, info));
+            log('Saved ' + release.spec + ' as the source of ' + (info.name || info.packageId) + ', for update checks.');
+            return;
+        }
+        dropPending(sources.get(info.packageId));
+    }
+
+    function dropPending(s) {
+        if (!s || !s.pending) return;
+        delete s.pending;
+        if (s.tag) sources.put(s);
+        else sources.remove(s.id);
+    }
+
+    // An app installed from a file or a plain URL no longer is what its saved
+    // release was, so there is nothing left to compare new releases with.
+    function forgetReplaced(info) {
+        var s = sources.get(info.packageId);
+        if (!s) return;
+        sources.remove(s.id);
+        log((info.name || s.id) + ' was installed from a file, so its GitHub source (' + s.spec + ') is forgotten.');
+    }
+
+    function settleOwnSource() {
+        var s = sources.get(tv.ownPackageId());
+        if (!s) return;
+        if (s.pending) {
+            if (s.pending.version === VERSION) s = sources.put(s.pending);
+            else dropPending(s);
+        }
+        // Another version is running than the one its release held: the
+        // Installer was replaced some other way (see forgetReplaced).
+        s = sources.get(tv.ownPackageId());
+        if (s && s.version !== VERSION) {
+            sources.remove(s.id);
+            log('This Installer (v' + VERSION + ') is not the one installed from ' + s.spec + ' (v' + s.version + '), so that GitHub source is forgotten.');
+        }
+    }
+
+    // The package ids on the TV, or null when that can't be told (not on a TV, or the TV won't say).
+    function installedPackages() {
+        if (!options.listApps && !tv.hasTizen()) return Promise.resolve(null);
+        return listApps(true).then(function (apps) {
+            var ids = Object.create(null);
+            for (var i = 0; i < apps.length; i++) ids[apps[i].packageId] = true;
+            return ids;
+        }, function () { return null; });
+    }
+
+    // installed: false when the app was removed some other way than through the
+    // Installer; it is then offered as an install, not as an update.
+    function listSources() {
+        return installedPackages().then(function (onTv) {
+            var out = [];
+            var all = sources.all();
+            for (var i = 0; i < all.length; i++) {
+                var s = all[i];
+                if (!s.tag) continue; // only a pending first install
+                var installed = onTv ? !!onTv[s.id] : null;
+                out.push({
+                    id: s.id,
+                    spec: s.spec,
+                    repo: s.repo,
+                    asset: s.asset,
+                    tag: s.tag,
+                    name: s.name,
+                    version: s.version,
+                    installedAt: s.installedAt,
+                    installed: installed,
+                    latest: s.latest || null,
+                    checkError: s.checkError || null,
+                    updateAvailable: installed !== false && !!(s.latest && s.latest.tag !== s.tag)
+                });
+            }
+            return { sources: out, persistent: !!sources.file };
+        });
+    }
+
+    // Asks GitHub for the newest release of every saved source, one after the
+    // other (sources sharing a spec share the answer).
+    function checkSources() {
+        var ids = sources.all().filter(function (s) { return !!s.tag; }).map(function (s) { return s.id; });
+        var lookups = Object.create(null);
+        var failed = 0;
+        log('Checking ' + ids.length + ' GitHub source' + (ids.length === 1 ? '' : 's') + ' for updates...');
+        function next(i) {
+            if (i >= ids.length) return Promise.resolve();
+            var s = sources.get(ids[i]);
+            if (!s) return next(i + 1);
+            if (!lookups[s.spec]) lookups[s.spec] = dl.resolveGitHubRelease(s.spec, log);
+            return lookups[s.spec].then(function (release) {
+                var asset = pickAsset(release, s.asset);
+                s.latest = { tag: release.tag, asset: asset ? asset.name : null, checkedAt: new Date().toISOString() };
+                s.checkError = null;
+                if (release.tag !== s.tag) log((s.name || s.id) + ': ' + release.tag + ' is available (installed: ' + s.tag + ').');
+            }, function (err) {
+                failed++;
+                s.checkError = err.message;
+                log('Could not check ' + s.spec + ': ' + err.message);
+            }).then(function () { return next(i + 1); });
+        }
+        return next(0).then(function () {
+            sources.write();
+            return listSources();
+        }).then(function (list) {
+            var updates = list.sources.filter(function (x) { return x.updateAvailable; }).length;
+            log('Update check done: ' + updates + ' update' + (updates === 1 ? '' : 's') + ' available' + (failed ? ', ' + failed + ' could not be checked' : '') + '.');
+            return list;
+        });
+    }
+
+    function updateFromSource(id, assetName, force) {
+        var s = sources.get(id);
+        if (!s || !s.tag) return Promise.reject(Object.assign(new Error('No saved GitHub source for ' + id), { status: 404 }));
+        return installFromUrl(s.spec, force, { asset: assetName || s.asset, expectPackageId: s.id });
     }
 
     // appId: PKG.App, which vd_appuninstall needs (a bare package id fails).
@@ -439,6 +619,7 @@ function createInstallerServer(options) {
         }).then(function (result) {
             var error = result.ok ? null : failureReason(result.output);
             log(result.ok ? 'Uninstalled ' + appId + '.' : 'Uninstall of ' + appId + ' failed: ' + error);
+            if (result.ok) sources.remove(packageId);
             state.lastResult = { ok: result.ok, action: 'uninstall', packageId: packageId, appId: appId, error: error, output: result.output, at: new Date().toISOString() };
             state.busy = false;
             state.current = null;
@@ -503,20 +684,39 @@ function createInstallerServer(options) {
 
         var p;
         if (req.method === 'GET' && urlPath === '/api/apps') {
-            p = tv.listApps().then(function (apps) { return { apps: apps }; });
+            p = listApps().then(function (apps) { return { apps: apps }; });
         } else if (req.method === 'POST' && urlPath === '/api/install') {
             p = readBody(req, MAX_UPLOAD).then(function (buf) {
                 if (!buf.length) throw Object.assign(new Error('Empty upload'), { status: 400 });
                 return installBuffer(buf, 'upload from ' + req.socket.remoteAddress, force);
             });
         } else if (req.method === 'POST' && urlPath === '/api/install-url') {
-            p = readJson(req).then(function (body) { return installFromUrl(body.url, force || body.force === true); });
+            p = readJson(req).then(function (body) {
+                return installFromUrl(body.url, force || body.force === true, { asset: typeof body.asset === 'string' ? body.asset : null });
+            });
+        } else if (req.method === 'GET' && urlPath === '/api/sources') {
+            p = listSources();
+        } else if (req.method === 'POST' && urlPath === '/api/sources/check') {
+            req.resume();
+            p = checkSources();
+        } else if (req.method === 'POST' && urlPath === '/api/sources/update') {
+            p = readJson(req).then(function (body) {
+                return updateFromSource(String(body.id || ''), typeof body.asset === 'string' ? body.asset : null, force || body.force === true);
+            });
+        } else if (req.method === 'POST' && urlPath === '/api/sources/remove') {
+            p = readJson(req).then(function (body) {
+                var s = sources.get(String(body.id || ''));
+                if (!s) throw Object.assign(new Error('No saved GitHub source for ' + body.id), { status: 404 });
+                sources.remove(s.id);
+                log('Forgot the GitHub source of ' + (s.name || s.id) + ' (' + s.spec + ').');
+                return listSources();
+            });
         } else if (req.method === 'POST' && urlPath === '/api/uninstall') {
             p = readJson(req).then(function (body) {
                 if (typeof body.appId === 'string' && sdb.APP_ID_RE.test(body.appId)) return uninstallApp(body.appId);
                 if (typeof body.packageId !== 'string' || !sdb.PKG_ID_RE.test(body.packageId)) throw Object.assign(new Error('Invalid appId'), { status: 400 });
                 // Older clients send the package id; uninstall goes by an app of it.
-                return tv.listApps().then(function (apps) {
+                return listApps().then(function (apps) {
                     for (var i = 0; i < apps.length; i++) if (apps[i].packageId === body.packageId) return uninstallApp(apps[i].id);
                     throw Object.assign(new Error('No installed app in package ' + body.packageId), { status: 404 });
                 });
@@ -582,6 +782,7 @@ function createInstallerServer(options) {
                 log('Installer service v' + VERSION + ' listening on port ' + server.address().port);
                 log(signing.dir ? 'Signing certificate storage: ' + signing.dir : 'Found no private storage for a signing certificate; packages are installed as they are.');
                 log(signing.own ? 'The Installer was installed with the certificate ' + signing.own.name + '.' : 'Could not read the Installer\'s own signature.');
+                settleOwnSource();
                 // After start-up: opening the stored certificate is slow on a TV CPU.
                 setTimeout(function () {
                     var s = signing.summary(null);

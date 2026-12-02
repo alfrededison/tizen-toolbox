@@ -17,7 +17,8 @@ function platformVersion() {
     try { return tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version'); } catch (e) { return null; }
 }
 
-function listApps() {
+// all: also the apps the TV keeps off its app list (services, hidden apps).
+function listApps(all) {
     if (!hasTizen()) return Promise.resolve([]);
     return new Promise(function (resolve, reject) {
         try {
@@ -25,7 +26,7 @@ function listApps() {
                 var out = [];
                 for (var i = 0; i < apps.length; i++) {
                     var a = apps[i];
-                    if (a.show === false) continue;
+                    if (!all && a.show === false) continue;
                     out.push({
                         id: a.id,
                         name: a.name,

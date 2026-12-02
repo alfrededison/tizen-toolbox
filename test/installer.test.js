@@ -24,9 +24,9 @@ function startFakeDevApi(device) {
     })));
 }
 
-async function makeWgt({ pkg = 'AbCdE12345', signed = true, name = 'Demo' } = {}) {
+async function makeWgt({ pkg = 'AbCdE12345', signed = true, name = 'Demo', version = '1.2.3' } = {}) {
     const zip = new JSZip();
-    zip.file('config.xml', `<?xml version="1.0"?><widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" version="1.2.3"><tizen:application id="${pkg}.Demo" package="${pkg}" required_version="3.0"/><name>${name}</name></widget>`);
+    zip.file('config.xml', `<?xml version="1.0"?><widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" version="${version}"><tizen:application id="${pkg}.Demo" package="${pkg}" required_version="3.0"/><name>${name}</name></widget>`);
     zip.file('index.html', '<html></html>');
     if (signed) {
         zip.file('author-signature.xml', '<Signature/>');
@@ -57,15 +57,16 @@ function call(port, method, p, { body, pin, origin, json } = {}) {
     });
 }
 
-async function setup(t, { device, sdbHandlers, sdbOpts, ownSignatureFile = null } = {}) {
+async function setup(t, { device, sdbHandlers, sdbOpts, ownSignatureFile = null, sourcesFile, listApps } = {}) {
     const fake = await startFakeSdbd(sdbHandlers || [[/^0 vd_appinstall /, 'app_id[AbCdE12345] install completed\nspend time for wascmd is [10]ms\n']], sdbOpts || {});
     const devApi = await startFakeDevApi(device || { developerMode: '1', developerIP: '127.0.0.1', ip: '192.168.1.50', name: 'Frame' });
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tbox-'));
     const signingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tbox-signing-'));
-    const inst = createInstallerServer({ port: 0, pin: '123456', tmpDir, signingDir, ownSignatureFile, sdb: { port: fake.port }, devInfo: { url: devApi.url }, quiet: true });
+    if (!sourcesFile) sourcesFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tbox-sources-')), 'sources.json');
+    const inst = createInstallerServer({ port: 0, pin: '123456', tmpDir, signingDir, sourcesFile, listApps, ownSignatureFile, sdb: { port: fake.port }, devInfo: { url: devApi.url }, quiet: true });
     const port = await new Promise((r) => inst.listen('127.0.0.1', r));
     t.after(async () => { inst.close(); await fake.close(); await devApi.close(); });
-    return { fake, port, tmpDir, signingDir, inst };
+    return { fake, port, tmpDir, signingDir, sourcesFile, inst };
 }
 
 test('inspectPackage reads wgt identity and signature presence', async () => {
@@ -208,29 +209,35 @@ test('LAN page is served at /', async (t) => {
     assert.match(String(res.body), /TV Installer/);
 });
 
-// A GitHub whose repo me/tools has one Latest release with the given packages
-// ({ file name: buffer }), each downloadable from the same server.
+// A GitHub whose repo me/tools has one Latest release, v2.0.0, with the given
+// packages ({ file name: buffer }), each downloadable from the same server.
+// The returned object's tag and packages can be changed to publish a new release;
+// down = true makes the API answer 404.
 function startFakeGitHub(t, packages) {
+    const gh = { tag: 'v2.0.0', packages, down: false };
     const server = http.createServer((req, res) => {
         const base = `http://127.0.0.1:${server.address().port}`;
-        if (req.url === '/repos/me/tools/releases/latest') {
+        if (req.url === '/repos/me/tools/releases/latest' && !gh.down) {
             res.setHeader('Content-Type', 'application/json');
             return res.end(JSON.stringify({
-                tag_name: 'v2.0.0',
-                assets: [{ name: 'notes.txt', browser_download_url: base + '/dl/notes.txt', size: 5 }].concat(Object.keys(packages).map((name) => (
-                    { name, browser_download_url: `${base}/dl/${name}`, size: packages[name].length })))
+                tag_name: gh.tag,
+                assets: [{ name: 'notes.txt', browser_download_url: base + '/dl/notes.txt', size: 5 }].concat(Object.keys(gh.packages).map((name) => (
+                    { name, browser_download_url: `${base}/dl/${name}`, size: gh.packages[name].length })))
             }));
         }
-        const file = packages[req.url.replace('/dl/', '')];
+        const file = gh.packages[req.url.replace('/dl/', '')];
         if (!file) { res.statusCode = 404; return res.end('{}'); }
         res.end(file);
     });
     return new Promise((resolve) => server.listen(0, '127.0.0.1', () => {
         process.env.TBOX_GITHUB_API = `http://127.0.0.1:${server.address().port}`;
         t.after(() => { delete process.env.TBOX_GITHUB_API; return new Promise((r) => server.close(r)); });
-        resolve(process.env.TBOX_GITHUB_API);
+        resolve(gh);
     }));
 }
+
+const installs = (fake) => fake.commands.filter((c) => /vd_appinstall/.test(c));
+const sourcesOf = async (port) => (await call(port, 'GET', '/api/sources')).body.sources;
 
 test('a release with several packages installs none and lists them; the chosen one installs', async (t) => {
     await startFakeGitHub(t, {
@@ -250,11 +257,20 @@ test('a release with several packages installs none and lists them; the chosen o
     assert.strictEqual(inst.state.busy, false);
     assert.ok(!inst.state.log.some((l) => /^Error/.test(l.msg)), 'asking for a choice is not logged as an error');
 
-    const chosen = await call(port, 'POST', '/api/install-url', { json: { url: res.body.choices[1].url } });
+    assert.strictEqual(res.body.spec, 'me/tools');
+    assert.deepStrictEqual(await sourcesOf(port), []);
+
+    const chosen = await call(port, 'POST', '/api/install-url', { json: { url: 'me/tools', asset: 'demo.wgt' } });
     assert.strictEqual(chosen.status, 200, JSON.stringify(chosen.body));
     assert.strictEqual(chosen.body.ok, true);
     assert.strictEqual(chosen.body.name, 'Demo');
     assert.strictEqual(fake.commands.length, 1);
+    const [source] = await sourcesOf(port);
+    assert.strictEqual(source.asset, 'demo.wgt', 'the chosen file is remembered with the source');
+
+    // A file name that is not in the release asks again instead of guessing.
+    const gone = await call(port, 'POST', '/api/install-url', { json: { url: 'me/tools', asset: 'nope.wgt' } });
+    assert.strictEqual(gone.body.code, 'CHOOSE_PACKAGE');
 });
 
 test('a file name that owner/repo:name cannot express is not suggested that way', async (t) => {
@@ -272,6 +288,172 @@ test('a release with one package installs it without asking', async (t) => {
     assert.strictEqual(res.status, 200, JSON.stringify(res.body));
     assert.strictEqual(res.body.packageId, 'AbCdE12345');
     assert.strictEqual(fake.commands.length, 1);
+});
+
+test('an app installed from a release is remembered; a check finds a newer release and update installs it', async (t) => {
+    const gh = await startFakeGitHub(t, { 'demo.wgt': await makeWgt() });
+    const { port, fake, sourcesFile, inst } = await setup(t);
+    assert.strictEqual((await call(port, 'GET', '/api/sources', { origin: 'http://tv' })).status, 401);
+    assert.strictEqual((await call(port, 'POST', '/api/install-url', { json: { url: ' me/tools ' } })).status, 200);
+
+    let [source] = await sourcesOf(port);
+    assert.deepStrictEqual(
+        [source.id, source.spec, source.repo, source.asset, source.tag, source.name, source.version, source.updateAvailable, source.installed],
+        ['AbCdE12345', 'me/tools', 'me/tools', 'demo.wgt', 'v2.0.0', 'Demo', '1.2.3', false, null]);
+    assert.strictEqual(JSON.parse(fs.readFileSync(sourcesFile, 'utf8'))[0].tag, 'v2.0.0');
+
+    assert.strictEqual((await call(port, 'POST', '/api/sources/check')).body.sources[0].updateAvailable, false);
+    gh.tag = 'v2.1.0';
+    gh.packages = { 'demo-2.1.wgt': await makeWgt({ version: '1.3.0' }) };
+    const checked = await call(port, 'POST', '/api/sources/check');
+    assert.strictEqual(checked.status, 200);
+    assert.strictEqual(checked.body.sources[0].updateAvailable, true);
+    assert.strictEqual(checked.body.sources[0].latest.tag, 'v2.1.0');
+    assert.strictEqual(checked.body.sources[0].latest.asset, 'demo-2.1.wgt', 'a release with one package needs no matching file name');
+    assert.ok(inst.state.log.some((l) => l.msg === 'Demo: v2.1.0 is available (installed: v2.0.0).'));
+
+    // What the check found survives a restart of the service.
+    const again = await setup(t, { sourcesFile });
+    assert.strictEqual((await sourcesOf(again.port))[0].updateAvailable, true);
+
+    assert.strictEqual(installs(fake).length, 1, 'checking installs nothing');
+    const updated = await call(port, 'POST', '/api/sources/update', { json: { id: 'AbCdE12345' } });
+    assert.strictEqual(updated.status, 200, JSON.stringify(updated.body));
+    assert.strictEqual(updated.body.version, '1.3.0');
+    assert.strictEqual(installs(fake).length, 2);
+    [source] = await sourcesOf(port);
+    assert.deepStrictEqual([source.tag, source.asset, source.version, source.updateAvailable], ['v2.1.0', 'demo-2.1.wgt', '1.3.0', false]);
+    assert.strictEqual((await call(port, 'POST', '/api/sources/update', { json: { id: 'Nope000000' } })).status, 404);
+});
+
+test('an update takes the file installed before; when it is gone it asks, and another app is refused', async (t) => {
+    const gh = await startFakeGitHub(t, { 'jelly.wgt': await makeWgt({ pkg: 'JellyFin01', name: 'Jelly' }), 'demo.wgt': await makeWgt() });
+    const { port, fake } = await setup(t, { sdbHandlers: [[/^0 vd_appinstall /, 'install completed\n']] });
+    await call(port, 'POST', '/api/install-url', { json: { url: 'me/tools', asset: 'demo.wgt' } });
+
+    gh.tag = 'v2.1.0';
+    gh.packages = { 'jelly.wgt': await makeWgt({ pkg: 'JellyFin01', name: 'Jelly' }), 'demo.wgt': await makeWgt({ version: '1.3.0' }) };
+    assert.strictEqual((await call(port, 'POST', '/api/sources/check')).body.sources[0].latest.asset, 'demo.wgt');
+    const updated = await call(port, 'POST', '/api/sources/update', { json: { id: 'AbCdE12345' } });
+    assert.strictEqual(updated.body.version, '1.3.0');
+
+    gh.tag = 'v3.0.0';
+    gh.packages = { 'jelly-3.wgt': await makeWgt({ pkg: 'JellyFin01', name: 'Jelly' }), 'demo-3.wgt': await makeWgt({ version: '3.0.0' }) };
+    assert.strictEqual((await call(port, 'POST', '/api/sources/check')).body.sources[0].latest.asset, null);
+    const ask = await call(port, 'POST', '/api/sources/update', { json: { id: 'AbCdE12345' } });
+    assert.strictEqual(ask.status, 300);
+    assert.deepStrictEqual(ask.body.choices.map((c) => c.name), ['jelly-3.wgt', 'demo-3.wgt']);
+
+    const wrong = await call(port, 'POST', '/api/sources/update', { json: { id: 'AbCdE12345', asset: 'jelly-3.wgt' } });
+    assert.strictEqual(wrong.status, 422);
+    assert.match(wrong.body.error, /another app, Jelly \(JellyFin01\), not AbCdE12345/);
+    assert.strictEqual(installs(fake).length, 2);
+    assert.strictEqual((await sourcesOf(port))[0].tag, 'v2.1.0', 'a refused update leaves the source as it was');
+
+    const right = await call(port, 'POST', '/api/sources/update', { json: { id: 'AbCdE12345', asset: 'demo-3.wgt' } });
+    assert.strictEqual(right.body.version, '3.0.0');
+    assert.deepStrictEqual((await sourcesOf(port)).map((x) => [x.tag, x.asset]), [['v3.0.0', 'demo-3.wgt']]);
+});
+
+test('a source that cannot be checked says why and keeps what was known', async (t) => {
+    const gh = await startFakeGitHub(t, { 'demo.wgt': await makeWgt() });
+    const { port } = await setup(t);
+    await call(port, 'POST', '/api/install-url', { json: { url: 'me/tools' } });
+    gh.down = true;
+    const res = await call(port, 'POST', '/api/sources/check');
+    assert.strictEqual(res.status, 200);
+    assert.match(res.body.sources[0].checkError, /HTTP 404/);
+    assert.strictEqual(res.body.sources[0].latest.tag, 'v2.0.0');
+    gh.down = false;
+    assert.strictEqual((await call(port, 'POST', '/api/sources/check')).body.sources[0].checkError, null);
+});
+
+test('forgetting a source keeps the app; uninstalling the app forgets its source; a failed install saves none', async (t) => {
+    await startFakeGitHub(t, { 'demo.wgt': await makeWgt() });
+    const { port, fake } = await setup(t, { sdbHandlers: [
+        [/^0 vd_appinstall /, 'app_id[AbCdE12345] install completed\n'],
+        [/^0 vd_appuninstall /, 'app_id[AbCdE12345.Demo] uninstall completed\n']] });
+    await call(port, 'POST', '/api/install-url', { json: { url: 'me/tools' } });
+    const forgot = await call(port, 'POST', '/api/sources/remove', { json: { id: 'AbCdE12345' } });
+    assert.deepStrictEqual(forgot.body.sources, []);
+    assert.ok(!fake.commands.some((c) => /vd_appuninstall/.test(c)));
+    assert.strictEqual((await call(port, 'POST', '/api/sources/remove', { json: { id: 'AbCdE12345' } })).status, 404);
+
+    await call(port, 'POST', '/api/install-url', { json: { url: 'me/tools' } });
+    assert.strictEqual((await sourcesOf(port)).length, 1);
+    assert.strictEqual((await call(port, 'POST', '/api/uninstall', { json: { appId: 'AbCdE12345.Demo' } })).body.ok, true);
+    assert.deepStrictEqual(await sourcesOf(port), []);
+
+    const failing = await setup(t, { sdbHandlers: [[/^0 vd_appinstall /, 'app_id[AbCdE12345] install failed[118, -12], reason: Check certificate error :\n']] });
+    assert.strictEqual((await call(failing.port, 'POST', '/api/install-url', { json: { url: 'me/tools' } })).body.ok, false);
+    assert.deepStrictEqual(await sourcesOf(failing.port), []);
+});
+
+test('a source whose app is no longer on the TV is offered as an install, not an update; a file installed over an app forgets its source', async (t) => {
+    const gh = await startFakeGitHub(t, { 'demo.wgt': await makeWgt() });
+    let onTv = [];
+    const { port, inst } = await setup(t, { listApps: async (all) => { assert.strictEqual(all, true); return onTv; } });
+    await call(port, 'POST', '/api/install-url', { json: { url: 'me/tools' } });
+    onTv = [{ id: 'AbCdE12345.Demo', packageId: 'AbCdE12345', name: 'Demo' }];
+    gh.tag = 'v2.1.0';
+    let [source] = (await call(port, 'POST', '/api/sources/check')).body.sources;
+    assert.deepStrictEqual([source.installed, source.updateAvailable], [true, true]);
+
+    onTv = [];
+    [source] = await sourcesOf(port);
+    assert.deepStrictEqual([source.installed, source.updateAvailable, source.latest.tag], [false, false, 'v2.1.0']);
+    assert.strictEqual((await call(port, 'POST', '/api/sources/update', { json: { id: 'AbCdE12345' } })).body.ok, true, 'it can be installed again from its source');
+
+    assert.strictEqual((await call(port, 'POST', '/api/install', { body: await makeWgt({ version: '9.9.9' }) })).body.ok, true);
+    assert.deepStrictEqual(await sourcesOf(port), []);
+    assert.ok(inst.state.log.some((l) => l.msg === 'Demo was installed from a file, so its GitHub source (me/tools) is forgotten.'));
+});
+
+test('the service VERSION is the Installer package version', () => {
+    // settleOwnSource() tells a finished self-update by comparing the two.
+    const { VERSION } = require('../apps/installer/service/lib/server');
+    const config = fs.readFileSync(path.join(__dirname, '../apps/installer/config.xml'), 'utf8');
+    assert.strictEqual(/<widget[^>]*\sversion="([^"]+)"/.exec(config)[1], VERSION);
+});
+
+test('an update of the Installer itself is settled when the service starts again', async (t) => {
+    const { VERSION } = require('../apps/installer/service/lib/server');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tbox-sources-'));
+    const record = (tag, version) => ({ id: 'TboxInst01', spec: 'me/tools', repo: 'me/tools', asset: 'installer.wgt', tag, name: 'TV Installer', version, latest: null });
+
+    // The new version is running: the install that ended the old service worked.
+    const worked = path.join(dir, 'worked.json');
+    fs.writeFileSync(worked, JSON.stringify([Object.assign(record('v1', '0.9.0'), { pending: record('v2', VERSION) })]));
+    let { port } = await setup(t, { sourcesFile: worked });
+    assert.deepStrictEqual((await sourcesOf(port)).map((x) => [x.tag, x.version]), [['v2', VERSION]]);
+    assert.strictEqual(JSON.parse(fs.readFileSync(worked, 'utf8'))[0].pending, undefined);
+
+    // Still the old version: it did not, so the source stays as it was (or is dropped if it was new).
+    const failed = path.join(dir, 'failed.json');
+    fs.writeFileSync(failed, JSON.stringify([Object.assign(record('v1', VERSION), { pending: record('v2', '99.0.0') })]));
+    ({ port } = await setup(t, { sourcesFile: failed }));
+    assert.deepStrictEqual((await sourcesOf(port)).map((x) => x.tag), ['v1']);
+    const first = path.join(dir, 'first.json');
+    fs.writeFileSync(first, JSON.stringify([{ id: 'TboxInst01', spec: 'me/tools', pending: record('v2', '99.0.0') }]));
+    ({ port } = await setup(t, { sourcesFile: first }));
+    assert.deepStrictEqual(await sourcesOf(port), []);
+
+    // Another version is running than the release held: the Installer was replaced by a file.
+    const replaced = path.join(dir, 'replaced.json');
+    fs.writeFileSync(replaced, JSON.stringify([record('v1', '0.9.0')]));
+    ({ port } = await setup(t, { sourcesFile: replaced }));
+    assert.deepStrictEqual(await sourcesOf(port), []);
+
+    // While the service survives the install, the result settles it directly.
+    await startFakeGitHub(t, { 'installer.wgt': await makeWgt({ pkg: 'TboxInst01', name: 'TV Installer' }) });
+    let duringInstall = null;
+    const live = await setup(t, { sdbHandlers: [[/^0 vd_appinstall /, () => {
+        duringInstall = fs.readFileSync(live.sourcesFile, 'utf8');
+        return 'app_id[TboxInst01] install completed\n';
+    }]] });
+    assert.strictEqual((await call(live.port, 'POST', '/api/install-url', { json: { url: 'me/tools' } })).body.ok, true);
+    assert.strictEqual(JSON.parse(duringInstall)[0].pending.tag, 'v2.0.0', 'written down before the install starts');
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(live.sourcesFile, 'utf8')).map((x) => [x.tag, x.pending]), [['v2.0.0', undefined]]);
 });
 
 const certBody = (duids) => ({

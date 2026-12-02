@@ -34,11 +34,18 @@
   pre { background:#0b0d11; border:1px solid var(--line); border-radius:8px; padding:10px; max-height:260px; overflow:auto; font-size:12px; margin:0; white-space:pre-wrap; word-break:break-word; }
   #msg { min-height: 1.4em; }
   #appsMsg { margin:0 0 8px; min-height:1.4em; }
-  #choices { margin-top:10px; border:1px solid var(--accent); border-radius:10px; padding:12px; }
-  #choices p { margin:0 0 4px; }
-  #choices button { display:flex; justify-content:space-between; gap:12px; width:100%; margin-top:8px; text-align:left; word-break:break-all; }
-  #choices button .size { color:var(--muted); white-space:nowrap; }
-  #choices button.cancel { display:block; width:auto; color:var(--muted); }
+  .choices { margin-top:10px; border:1px solid var(--accent); border-radius:10px; padding:12px; }
+  .choices p { margin:0 0 4px; }
+  .choices button { display:flex; justify-content:space-between; gap:12px; width:100%; margin-top:8px; text-align:left; word-break:break-all; }
+  .choices button .size { color:var(--muted); white-space:nowrap; }
+  .choices button.cancel { display:block; width:auto; color:var(--muted); }
+  #sourcesMsg { margin:0; flex:1 1 220px; }
+  #sources { margin-top:8px; }
+  #sources td:first-child { width:100%; }
+  #sources td.state { text-align:right; white-space:nowrap; padding-right:12px; color:var(--muted); }
+  #sources td.state b { color:var(--accent); font-weight:600; }
+  #sources tr.pick td { border-top:0; padding-top:0; }
+  #sources tr.pick .choices { margin-top:0; }
   label.chk { color:var(--muted); font-size:13px; display:flex; gap:6px; align-items:center; }
   label.file { color:var(--muted); font-size:13px; display:flex; flex-direction:column; gap:4px; flex:1 1 220px; min-width:0; }
   #certInfo { margin:0 0 10px; }
@@ -66,11 +73,20 @@
       <input id="url" type="text" placeholder="https://…/app.wgt  or  owner/repo (latest GitHub release)">
       <button id="installUrl" class="primary">Install from URL</button>
     </div>
-    <div id="choices" hidden></div>
+    <div id="choices" class="choices" hidden></div>
     <div class="row" style="margin-top:8px">
       <label class="chk"><input id="force" type="checkbox"> Install even if the package is unsigned</label>
     </div>
     <p id="msg"></p>
+  </section>
+
+  <section class="card">
+    <h2>Installed from GitHub</h2>
+    <div class="row">
+      <button id="checkUpdates">Check for updates</button>
+      <p id="sourcesMsg"></p>
+    </div>
+    <div class="tablewrap"><table id="sources"><tbody><tr><td>Enter the PIN to list them.</td></tr></tbody></table></div>
   </section>
 
   <section class="card">
@@ -140,6 +156,7 @@
     m.textContent = 'Checking…'; m.className = '';
     $('savePin').disabled = true;
     loadCert();
+    loadSources();
     loadApps().then(function (err) {
       $('savePin').disabled = false;
       m.textContent = err ? err.message : '✓ Saved';
@@ -153,10 +170,14 @@
     if (res.ok) setMsg('Done: ' + (res.name || res.packageId) + ' ' + (res.version || ''), 'ok');
     else setMsg('Failed: ' + (res.error ? res.error + '. ' : '') + (res.hint || (res.error ? '' : 'see log')), 'bad');
     loadApps();
+    loadSources();
   }
 
   function handleError(e) {
-    if (e.code === 'CHOOSE_PACKAGE' && e.body.choices) return showChoices(e.body);
+    if (e.code === 'CHOOSE_PACKAGE' && e.body.choices) {
+      setMsg('');
+      return showChoices($('choices'), e.body, function (c) { installUrl(e.body.spec, c.name); }, function () { setMsg(''); });
+    }
     if (e.code === 'UNSIGNED') setMsg(e.message + ' Tick the checkbox to try anyway.', 'bad');
     else setMsg(e.message, 'bad');
   }
@@ -177,10 +198,11 @@
   drop.ondragleave = function () { drop.classList.remove('over'); };
   drop.ondrop = function (e) { e.preventDefault(); drop.classList.remove('over'); uploadFile(e.dataTransfer.files[0]); };
 
+  // name: the file chosen from a release with several packages.
   function installUrl(url, name) {
     hideChoices();
     setMsg('Downloading ' + (name ? name + ' ' : '') + 'on the TV…');
-    api('/api/install-url' + forceQuery(), { method: 'POST', body: JSON.stringify({ url: url }), headers: { 'Content-Type': 'application/json' } })
+    api('/api/install-url' + forceQuery(), { method: 'POST', body: JSON.stringify({ url: url, asset: name || null }), headers: { 'Content-Type': 'application/json' } })
       .then(handleResult, handleError);
   }
 
@@ -191,9 +213,10 @@
   // The listed packages belong to what was looked up, not to what is being typed now.
   $('url').oninput = hideChoices;
 
-  function hideChoices() {
-    $('choices').hidden = true;
-    $('choices').textContent = '';
+  function hideChoices(box) {
+    box = box && box.nodeType ? box : $('choices');
+    box.hidden = true;
+    box.textContent = '';
   }
 
   function sizeText(bytes) {
@@ -202,8 +225,7 @@
   }
 
   // A GitHub release with several packages: the TV installs none until one is chosen here.
-  function showChoices(res) {
-    var box = $('choices');
+  function showChoices(box, res, onPick, onCancel) {
     box.textContent = '';
     var p = document.createElement('p');
     p.textContent = 'Release ' + res.tag + ' of ' + res.repo + ' has ' + res.choices.length + ' packages. Choose the one to install:';
@@ -217,17 +239,144 @@
       size.textContent = sizeText(c.size);
       b.appendChild(name);
       b.appendChild(size);
-      b.onclick = function () { installUrl(c.url, c.name); };
+      b.onclick = function () { hideChoices(box); onPick(c); };
       box.appendChild(b);
     });
     var cancel = document.createElement('button');
     cancel.className = 'cancel';
     cancel.textContent = 'Cancel';
-    cancel.onclick = function () { hideChoices(); setMsg(''); };
+    cancel.onclick = function () { hideChoices(box); onCancel(); };
     box.appendChild(cancel);
     box.hidden = false;
-    setMsg('');
   }
+
+  // ---- apps installed from a GitHub release, and their updates ----
+
+  var lastSources = null;   // what the list shows
+  var checking = false;     // a check for updates is running
+  var updatingId = null;    // the source being updated
+  var sourceChoice = null;  // { id, name, res }: a new release with several packages, waiting for a choice
+
+  function setSourcesMsg(text, kind) {
+    $('sourcesMsg').textContent = text || '';
+    $('sourcesMsg').className = kind || '';
+  }
+
+  function clock(iso) { var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+
+  function renderSources(res) {
+    lastSources = res;
+    var rows = res.sources.map(function (s) {
+      var gone = s.installed === false;
+      var state = s.checkError ? '<span class="bad">' + esc(s.checkError) + '</span>'
+        : gone ? '<span class="bad">no longer on the TV</span>'
+        : s.updateAvailable ? '<b>' + esc(s.latest.tag) + ' available</b>'
+        : s.latest ? '<span class="ok">up to date</span>' : 'not checked';
+      var name = esc(s.name || s.id);
+      var action = !gone && !s.updateAvailable ? '' : '<button class="primary" data-update="' + esc(s.id) + '" data-name="' + name + '"' + (updatingId ? ' disabled' : '') + '>' +
+        (updatingId === s.id ? (gone ? 'Installing…' : 'Updating…') : gone ? 'Install' : 'Update') + '</button> ';
+      return '<tr data-source="' + esc(s.id) + '"><td>' + name + '<br><span class="id">' + esc(s.spec) + '</span></td>' +
+        '<td class="state">' + esc(s.tag) + '<br>' + state + '</td>' +
+        '<td class="actions">' + action + '<button data-forget="' + esc(s.id) + '" data-name="' + name + '"' +
+        (updatingId === s.id ? ' disabled' : '') + '>Forget</button></td></tr>'; // a finished update would save the source again
+    });
+    $('sources').innerHTML = '<tbody>' + (rows.join('') ||
+      '<tr><td>None yet. An app installed from <span class="id">owner/repo</span> is remembered here, so it can be checked for updates.</td></tr>') + '</tbody>';
+    $('checkUpdates').disabled = checking || !res.sources.length;
+    showSourceChoice();
+  }
+
+  // The packages to choose from go right under the source they are for.
+  function showSourceChoice() {
+    if (!sourceChoice) return;
+    var choice = sourceChoice;
+    var trs = $('sources').getElementsByTagName('tr');
+    var row = null;
+    for (var i = 0; i < trs.length; i++) if (trs[i].getAttribute('data-source') === choice.id) row = trs[i];
+    if (!row) { sourceChoice = null; return; }
+    var tr = document.createElement('tr');
+    tr.className = 'pick';
+    var td = document.createElement('td');
+    td.colSpan = 3;
+    var box = document.createElement('div');
+    box.className = 'choices';
+    td.appendChild(box);
+    tr.appendChild(td);
+    row.parentNode.insertBefore(tr, row.nextSibling);
+    showChoices(box, choice.res, function (c) { updateSource(choice.id, choice.name, c.name); }, function () {
+      sourceChoice = null;
+      renderSources(lastSources);
+    });
+  }
+
+  function sourcesFailed(e) {
+    lastSources = null;
+    sourceChoice = null;
+    $('sources').innerHTML = '<tbody><tr><td class="bad">' + esc(e.message) + '</td></tr></tbody>';
+  }
+
+  function loadSources() {
+    if (!pin) return Promise.resolve();
+    return api('/api/sources').then(renderSources, sourcesFailed);
+  }
+
+  $('checkUpdates').onclick = function () {
+    if (checking) return;
+    checking = true;
+    this.disabled = true;
+    setSourcesMsg('Asking GitHub…');
+    api('/api/sources/check', { method: 'POST' }).then(function (res) {
+      checking = false;
+      renderSources(res);
+      var updates = res.sources.filter(function (s) { return s.updateAvailable; }).length;
+      var failed = res.sources.filter(function (s) { return s.checkError; }).length;
+      setSourcesMsg((updates ? updates + (updates === 1 ? ' update' : ' updates') + ' available' : 'Everything is up to date') +
+        (failed ? ', ' + failed + ' could not be checked' : '') + ' (checked ' + clock(new Date().toISOString()) + ').', failed ? 'bad' : updates ? '' : 'ok');
+    }, function (e) {
+      checking = false;
+      if (lastSources) renderSources(lastSources);
+      else $('checkUpdates').disabled = false;
+      setSourcesMsg(e.message, 'bad');
+    });
+  };
+
+  // asset: the file chosen when the new release has several packages.
+  function updateSource(id, name, asset) {
+    if (updatingId) return;
+    // An app that is no longer on the TV is installed again rather than updated.
+    var gone = !!lastSources && lastSources.sources.some(function (s) { return s.id === id && s.installed === false; });
+    updatingId = id;
+    sourceChoice = null;
+    if (lastSources) renderSources(lastSources);
+    setSourcesMsg((gone ? 'Installing ' : 'Updating ') + name + '…');
+    api('/api/sources/update' + forceQuery(), { method: 'POST', body: JSON.stringify({ id: id, asset: asset || null }), headers: { 'Content-Type': 'application/json' } })
+      .then(function (res) {
+        if (res.ok) setSourcesMsg((gone ? 'Installed ' + name + ' ' : 'Updated ' + name + ' to ') + (res.version || 'the latest release') + '.', 'ok');
+        else setSourcesMsg('Could not ' + (gone ? 'install ' : 'update ') + name + ': ' + (res.error ? res.error + '. ' : '') + (res.hint || ''), 'bad');
+      }, function (e) {
+        if (e.code === 'CHOOSE_PACKAGE' && e.body.choices) {
+          sourceChoice = { id: id, name: name, res: e.body };
+          return setSourcesMsg('');
+        }
+        setSourcesMsg(e.code === 'UNSIGNED' ? e.message + ' Tick the checkbox under Install to try anyway.' : e.message, 'bad');
+      }).then(function () {
+        updatingId = null;
+        if (lastSources) renderSources(lastSources);
+        loadSources();
+        loadApps();
+      });
+  }
+
+  $('sources').onclick = function (e) {
+    var t = e.target;
+    if (t.dataset.update) {
+      updateSource(t.dataset.update, t.dataset.name);
+    } else if (t.dataset.forget) {
+      if (!confirm('Forget where ' + t.dataset.name + ' came from? The app stays installed; it is just no longer checked for updates.')) return;
+      api('/api/sources/remove', { method: 'POST', body: JSON.stringify({ id: t.dataset.forget }), headers: { 'Content-Type': 'application/json' } })
+        .then(function (res) { renderSources(res); setSourcesMsg('Forgot ' + t.dataset.name + '.', 'ok'); }, function (e) { setSourcesMsg(e.message, 'bad'); });
+    }
+  };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
@@ -285,7 +434,7 @@
           if (res.ok) setAppsMsg('Uninstalled ' + name + '.', 'ok');
           else setAppsMsg('Could not uninstall ' + name + ': ' + (res.error || 'see the log'), 'bad');
         }, function (e) { setAppsMsg('Could not uninstall ' + name + ': ' + e.message, 'bad'); })
-        .then(function () { t.disabled = false; loadApps(); });
+        .then(function () { t.disabled = false; loadApps(); loadSources(); });
     }
   };
 
@@ -371,6 +520,7 @@
   poll();
   setInterval(poll, 2000);
   loadApps();
+  loadSources();
   loadCert();
 })();
 </script>

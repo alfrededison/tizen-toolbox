@@ -81,6 +81,10 @@ Any `.wgt` / `.tpk` works, whoever built it: the Installer drops the package's o
 
 The Installer's service starts at boot, so uploads work without opening the app — but the PIN changes on every TV restart, so open the app to read it.
 
+### Checking for updates
+
+The Installer remembers where each app installed from a GitHub release came from (`owner/repo`, the file and the release tag), in its private storage on the TV. The browser page lists them under *Installed from GitHub*: **Check for updates** asks GitHub for the newest release of each, and **Update** installs it. From a checkout, `npm run push -- --updates` runs the same check and prints the command for each update. When the new release has several packages and none has the file name installed before, the page lists them under the app for you to choose. A source is forgotten when you uninstall the app through the Installer, when you install a file or a plain URL over it, or with **Forget** (the app stays installed). An app removed in the TV's own settings stays in the list as *no longer on the TV*, with **Install** to put it back.
+
 Re-signing means an app is installed under your author certificate. An app that is already on the TV with someone else's signature can't be updated that way: uninstall it once, then install it through the Installer.
 
 ## Installing YT Mod
@@ -101,7 +105,7 @@ npm run push -- --url alfrededison/tizen-toolbox:installer   # latest release
 npm run push -- dist/installer.wgt                   # or your own build
 ```
 
-Releases are unsigned, so anyone can install them with their own certificate.
+Releases are unsigned, so anyone can install them with their own certificate. Once it has been installed from a release this way, the Installer is in its own *Installed from GitHub* list, so later updates are a **Check for updates** and an **Update** away.
 
 ## Releasing
 

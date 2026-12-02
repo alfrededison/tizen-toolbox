@@ -5,6 +5,7 @@
 //
 //   npm run push -- dist/ytmod.wgt --tv 192.168.1.20 --pin 123456
 //   npm run push -- --url owner/repo          # TV downloads the latest GitHub release (asks which package if it has several)
+//   npm run push -- --updates                 # check the apps installed from GitHub for newer releases
 //   npm run push -- --cert                    # upload certs/ so the TV signs every install
 //
 // --tv and --pin can also come from TV_HOST / TV_PIN, or from .tvrc.json
@@ -29,6 +30,7 @@ function parseArgs(argv) {
         else if (a === '--url') out.url = argv[++i];
         else if (a === '--force') out.force = true;
         else if (a === '--cert') out.cert = true;
+        else if (a === '--updates') out.updates = true;
         else out.files.push(a);
     }
     return out;
@@ -99,7 +101,24 @@ async function main() {
     const q = args.force ? '?force=1' : '';
 
     let res;
-    if (args.cert) {
+    if (args.updates) {
+        console.log(`Asking ${host}:${port} to check its GitHub sources for updates ...`);
+        res = await request({ host, port, method: 'POST', path: '/api/sources/check', headers: { 'X-PIN': pin } });
+        if (res.status === 200) {
+            const list = res.body.sources;
+            if (!list.length) console.log('Nothing was installed from a GitHub release yet (npm run push -- --url owner/repo).');
+            for (const s of list) {
+                const state = s.checkError ? `could not be checked: ${s.checkError}` : s.installed === false ? 'no longer on the TV'
+                    : s.updateAvailable ? `${s.latest.tag} available` : 'up to date';
+                console.log(`  ${s.name || s.id}  ${s.tag}  ${state}`);
+            }
+            const updates = list.filter((s) => s.updateAvailable);
+            if (updates.length) console.log('Update with:');
+            for (const s of updates) console.log(`  npm run push -- --url ${s.spec}`);
+            fs.writeFileSync(RC, JSON.stringify({ tv, pin }, null, 2));
+            return;
+        }
+    } else if (args.cert) {
         const c = signingConfig();
         if (c.samsung === false) throw new Error('No Samsung distributor certificate in certs/ (run npm run cert first).');
         if (!c.authorPwd || c.authorPwd !== c.distributorPwd) throw new Error('The TV keeps one password for both certificates; put it in certs/password.txt.');
@@ -119,8 +138,8 @@ async function main() {
             return;
         }
     } else if (args.url) {
-        const installUrl = (url) => {
-            const body = Buffer.from(JSON.stringify({ url }));
+        const installUrl = (url, asset) => {
+            const body = Buffer.from(JSON.stringify({ url, asset: asset || null }));
             return request({ host, port, method: 'POST', path: '/api/install-url' + q, headers: { 'X-PIN': pin, 'Content-Type': 'application/json', 'Content-Length': body.length } }, body);
         };
         console.log(`Asking the TV to install ${args.url} ...`);
@@ -129,7 +148,7 @@ async function main() {
             const choice = await choosePackage(res.body);
             if (!choice) process.exit(2);
             console.log(`Asking the TV to install ${choice.name} ...`);
-            res = await installUrl(choice.url);
+            res = await installUrl(res.body.spec || args.url, choice.name);
         }
     } else {
         const file = args.files[0];
