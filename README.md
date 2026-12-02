@@ -6,8 +6,8 @@ Two apps, one shared core:
 
 | Path | What it is | Status |
 | --- | --- | --- |
-| `apps/installer` | **TV Installer** — install `.wgt`/`.tpk` over your LAN from a phone/computer browser or `npm run push`, list/open/uninstall apps. | v1.0.0, tested on a Tizen 6.5 TV |
-| `apps/ytmod` | **YT Mod** — YouTube TV with the TizenTube userscript (ad blocking, SponsorBlock) injected over DevTools; bundled + pinned, switchable to any npm version on the TV. See [apps/ytmod](apps/ytmod/README.md). | v0.1.0, needs on-TV testing |
+| `apps/installer` | **TV Installer** — install `.wgt`/`.tpk` over your LAN from a phone/computer browser or `npm run push`, list/open/uninstall apps. | v1.2.0, tested on a Tizen 6.5 TV |
+| `apps/ytmod` | **YT Mod** — YouTube TV with the TizenTube userscript (ad blocking, SponsorBlock) injected over DevTools; bundled + pinned, switchable to any npm version on the TV. See [apps/ytmod](apps/ytmod/README.md). | v0.1.2, tested on a Tizen 6.5 TV |
 | `packages/sdb-core` | Minimal SDB client (handshake, shell, `vd_appinstall`, `vd_appuninstall`, `debug`) shared by both apps. | tested against a fake sdbd |
 | `packages/fetch-lite` | Small HTTP(S) downloader shared by both apps (redirects, size cap, GitHub release lookup). | |
 
