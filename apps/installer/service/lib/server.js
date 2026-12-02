@@ -378,8 +378,10 @@ function createInstallerServer(options) {
         var p;
         if (dl.RELEASE_SPEC_RE.test(url)) {
             log('Looking up the latest release of ' + url + ' on GitHub...');
-            p = dl.resolveGitHubRelease(url, log).then(function (asset) {
-                log('Found ' + asset.name + ' (' + asset.tag + ')');
+            p = dl.resolveGitHubRelease(url, log).then(function (release) {
+                if (release.assets.length > 1) throw chooseError(release);
+                var asset = release.assets[0];
+                log('Found ' + asset.name + ' (' + release.tag + ')');
                 return asset.url;
             });
         } else {
@@ -391,9 +393,26 @@ function createInstallerServer(options) {
                 return installBuffer(buf, u, force);
             });
         }).catch(function (err) {
-            if (!state.busy) log('Error: ' + err.message);
+            if (!state.busy && err.code !== 'CHOOSE_PACKAGE') log('Error: ' + err.message);
             throw err;
         });
+    }
+
+    // A release with several packages: nothing is installed, and the answer lists
+    // them so the client can ask which one and send its url back to /api/install-url.
+    // The message says how to pick, for clients that only show the error (when
+    // the file name can be written as owner/repo:name).
+    function chooseError(release) {
+        var names = release.assets.map(function (a) { return a.name; });
+        var where = 'Release ' + release.tag + ' of ' + release.repo;
+        log(where + ' has ' + names.length + ' packages (' + names.join(', ') + '); waiting for a choice.');
+        var example = release.repo + ':' + names[0];
+        var err = new Error(where + ' has ' + names.length + ' packages: ' + names.join(', ') +
+            '. Choose one' + (dl.RELEASE_SPEC_RE.test(example) ? ', e.g. ' + example : '') + '.');
+        err.status = 300;
+        err.code = 'CHOOSE_PACKAGE';
+        err.details = { repo: release.repo, tag: release.tag, choices: release.assets };
+        return err;
     }
 
     // appId: PKG.App, which vd_appuninstall needs (a bare package id fails).
@@ -538,7 +557,7 @@ function createInstallerServer(options) {
         p.then(function (result) {
             send(res, 200, result);
         }, function (err) {
-            send(res, err.status || 500, { error: err.message, code: err.code || null });
+            send(res, err.status || 500, Object.assign({ error: err.message, code: err.code || null }, err.details));
         });
     }
 

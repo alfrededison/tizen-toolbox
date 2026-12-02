@@ -34,6 +34,11 @@
   pre { background:#0b0d11; border:1px solid var(--line); border-radius:8px; padding:10px; max-height:260px; overflow:auto; font-size:12px; margin:0; white-space:pre-wrap; word-break:break-word; }
   #msg { min-height: 1.4em; }
   #appsMsg { margin:0 0 8px; min-height:1.4em; }
+  #choices { margin-top:10px; border:1px solid var(--accent); border-radius:10px; padding:12px; }
+  #choices p { margin:0 0 4px; }
+  #choices button { display:flex; justify-content:space-between; gap:12px; width:100%; margin-top:8px; text-align:left; word-break:break-all; }
+  #choices button .size { color:var(--muted); white-space:nowrap; }
+  #choices button.cancel { display:block; width:auto; color:var(--muted); }
   label.chk { color:var(--muted); font-size:13px; display:flex; gap:6px; align-items:center; }
   label.file { color:var(--muted); font-size:13px; display:flex; flex-direction:column; gap:4px; flex:1 1 220px; min-width:0; }
   #certInfo { margin:0 0 10px; }
@@ -61,6 +66,7 @@
       <input id="url" type="text" placeholder="https://…/app.wgt  or  owner/repo (latest GitHub release)">
       <button id="installUrl" class="primary">Install from URL</button>
     </div>
+    <div id="choices" hidden></div>
     <div class="row" style="margin-top:8px">
       <label class="chk"><input id="force" type="checkbox"> Install even if the package is unsigned</label>
     </div>
@@ -120,7 +126,7 @@
     var headers = Object.assign({ 'X-PIN': pin }, opts.headers || {});
     return fetch(path, Object.assign({}, opts, { headers: headers })).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (body) {
-        if (!r.ok) { var e = new Error(body.error || ('HTTP ' + r.status)); e.status = r.status; e.code = body.code; throw e; }
+        if (!r.ok) { var e = new Error(body.error || ('HTTP ' + r.status)); e.status = r.status; e.code = body.code; e.body = body; throw e; }
         return body;
       });
     });
@@ -150,12 +156,14 @@
   }
 
   function handleError(e) {
+    if (e.code === 'CHOOSE_PACKAGE' && e.body.choices) return showChoices(e.body);
     if (e.code === 'UNSIGNED') setMsg(e.message + ' Tick the checkbox to try anyway.', 'bad');
     else setMsg(e.message, 'bad');
   }
 
   function uploadFile(file) {
     if (!file) return;
+    hideChoices();
     setMsg('Uploading ' + file.name + '…');
     file.arrayBuffer().then(function (buf) {
       return api('/api/install' + forceQuery(), { method: 'POST', body: buf, headers: { 'Content-Type': 'application/octet-stream' } });
@@ -169,13 +177,57 @@
   drop.ondragleave = function () { drop.classList.remove('over'); };
   drop.ondrop = function (e) { e.preventDefault(); drop.classList.remove('over'); uploadFile(e.dataTransfer.files[0]); };
 
-  $('installUrl').onclick = function () {
-    var url = $('url').value.trim();
-    if (!url) return;
-    setMsg('Downloading on the TV…');
+  function installUrl(url, name) {
+    hideChoices();
+    setMsg('Downloading ' + (name ? name + ' ' : '') + 'on the TV…');
     api('/api/install-url' + forceQuery(), { method: 'POST', body: JSON.stringify({ url: url }), headers: { 'Content-Type': 'application/json' } })
       .then(handleResult, handleError);
+  }
+
+  $('installUrl').onclick = function () {
+    var url = $('url').value.trim();
+    if (url) installUrl(url);
   };
+  // The listed packages belong to what was looked up, not to what is being typed now.
+  $('url').oninput = hideChoices;
+
+  function hideChoices() {
+    $('choices').hidden = true;
+    $('choices').textContent = '';
+  }
+
+  function sizeText(bytes) {
+    if (!bytes) return '';
+    return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
+  }
+
+  // A GitHub release with several packages: the TV installs none until one is chosen here.
+  function showChoices(res) {
+    var box = $('choices');
+    box.textContent = '';
+    var p = document.createElement('p');
+    p.textContent = 'Release ' + res.tag + ' of ' + res.repo + ' has ' + res.choices.length + ' packages. Choose the one to install:';
+    box.appendChild(p);
+    res.choices.forEach(function (c) {
+      var b = document.createElement('button');
+      var name = document.createElement('span');
+      name.textContent = c.name;
+      var size = document.createElement('span');
+      size.className = 'size';
+      size.textContent = sizeText(c.size);
+      b.appendChild(name);
+      b.appendChild(size);
+      b.onclick = function () { installUrl(c.url, c.name); };
+      box.appendChild(b);
+    });
+    var cancel = document.createElement('button');
+    cancel.className = 'cancel';
+    cancel.textContent = 'Cancel';
+    cancel.onclick = function () { hideChoices(); setMsg(''); };
+    box.appendChild(cancel);
+    box.hidden = false;
+    setMsg('');
+  }
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 

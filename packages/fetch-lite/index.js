@@ -77,11 +77,16 @@ function download(url, opts, log) {
     });
 }
 
-// "owner/repo"      -> the first .wgt/.tpk asset of the repo's "Latest" release.
-// "owner/repo:part" -> the first .wgt/.tpk whose name contains "part", from the
-//                      newest published release that has one (so repos that
+// "owner/repo"      -> the .wgt/.tpk assets of the repo's "Latest" release.
+// "owner/repo:part" -> the .wgt/.tpk assets whose name contains "part" (only the
+//                      one named exactly "part", if there is one; upper/lower
+//                      case counts only to tell two such names apart), from the
+//                      newest published release that has any (so repos that
 //                      release several apps separately work, e.g.
 //                      "alfrededison/tizen-toolbox:ytmod").
+// Resolves { repo, tag, assets: [{ name, url, size }] } with at least one
+// asset. With several, the caller asks the user which one to install: none is
+// picked here.
 var RELEASE_SPEC_RE = /^([A-Za-z0-9_.\-]+\/[A-Za-z0-9_.\-]+)(?::([A-Za-z0-9_.\-]+))?$/;
 
 function githubApi(path) {
@@ -92,11 +97,20 @@ function packagesOf(release) {
     return (release.assets || []).filter(function (a) { return /\.(wgt|tpk)$/i.test(a.name); });
 }
 
+function found(repo, release, packages) {
+    return {
+        repo: repo,
+        tag: release.tag_name,
+        assets: packages.map(function (a) { return { name: a.name, url: a.browser_download_url, size: a.size || null }; })
+    };
+}
+
 function resolveGitHubRelease(spec, log) {
     var m = RELEASE_SPEC_RE.exec(String(spec));
     if (!m) return Promise.reject(new Error('Expected owner/repo or owner/repo:name, got ' + spec));
     var repo = m[1];
     var filter = m[2] ? m[2].toLowerCase() : null;
+    var asTyped = m[2];
     var opts = { accept: 'application/vnd.github+json' };
 
     if (!filter) {
@@ -104,10 +118,7 @@ function resolveGitHubRelease(spec, log) {
             var release = JSON.parse(buf.toString('utf8'));
             var packages = packagesOf(release);
             if (!packages.length) throw new Error('Latest release of ' + repo + ' has no .wgt or .tpk asset');
-            if (packages.length > 1 && log) {
-                log('Release has several packages (' + packages.map(function (a) { return a.name; }).join(', ') + '); using the first. Pick one with ' + repo + ':<part of the name>.');
-            }
-            return { url: packages[0].browser_download_url, name: packages[0].name, tag: release.tag_name };
+            return found(repo, release, packages);
         });
     }
 
@@ -118,12 +129,17 @@ function resolveGitHubRelease(spec, log) {
             var r = releases[i];
             if (r.draft || r.prerelease) continue;
             var packages = packagesOf(r);
+            var matches = [];
+            var exact = [];
+            var same = [];
             for (var j = 0; j < packages.length; j++) {
+                var name = packages[j].name.toLowerCase();
                 if (seen.indexOf(packages[j].name) === -1) seen.push(packages[j].name);
-                if (packages[j].name.toLowerCase().indexOf(filter) !== -1) {
-                    return { url: packages[j].browser_download_url, name: packages[j].name, tag: r.tag_name };
-                }
+                if (name.indexOf(filter) !== -1) matches.push(packages[j]);
+                if (name === filter) exact.push(packages[j]);
+                if (packages[j].name === asTyped) same.push(packages[j]);
             }
+            if (matches.length) return found(repo, r, same.length ? same : exact.length ? exact : matches);
         }
         throw new Error('No release of ' + repo + ' has a .wgt/.tpk matching "' + filter + '"' + (seen.length ? ' (found: ' + seen.join(', ') + ')' : ''));
     });

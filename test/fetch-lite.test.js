@@ -5,7 +5,8 @@ const assert = require('node:assert');
 const http = require('http');
 const { resolveGitHubRelease } = require('../packages/fetch-lite');
 
-const asset = (name) => ({ name, browser_download_url: 'https://dl/' + name });
+const asset = (name) => ({ name, browser_download_url: 'https://dl/' + name, size: 1000 });
+const found = (name) => ({ name, url: 'https://dl/' + name, size: 1000 });
 
 // Releases newest first, like the GitHub API.
 function fakeGitHub(releases, latestTag) {
@@ -32,18 +33,29 @@ test('owner/repo uses the Latest release; owner/repo:name finds the newest relea
     process.env.TBOX_GITHUB_API = gh.url;
     t.after(async () => { delete process.env.TBOX_GITHUB_API; await gh.close(); });
 
-    assert.deepStrictEqual(await resolveGitHubRelease('me/tools'), { url: 'https://dl/installer-unsigned.wgt', name: 'installer-unsigned.wgt', tag: 'v1.0.1' });
-    assert.deepStrictEqual(await resolveGitHubRelease('me/tools:YTMOD'), { url: 'https://dl/ytmod-unsigned.wgt', name: 'ytmod-unsigned.wgt', tag: 'ytmod-v0.2.0' });
+    assert.deepStrictEqual(await resolveGitHubRelease('me/tools'), { repo: 'me/tools', tag: 'v1.0.1', assets: [found('installer-unsigned.wgt')] });
+    assert.deepStrictEqual(await resolveGitHubRelease('me/tools:YTMOD'), { repo: 'me/tools', tag: 'ytmod-v0.2.0', assets: [found('ytmod-unsigned.wgt')] });
     assert.strictEqual((await resolveGitHubRelease('me/tools:installer')).tag, 'v1.0.1');
     await assert.rejects(resolveGitHubRelease('me/tools:jellyfin'), /No release of me\/tools has a \.wgt\/\.tpk matching "jellyfin" \(found: ytmod-unsigned\.wgt, installer-unsigned\.wgt\)/);
     await assert.rejects(resolveGitHubRelease('not a repo'), /Expected owner\/repo/);
 });
 
-test('several packages in the Latest release: the first is used and the log says how to pick', async (t) => {
-    const gh = await fakeGitHub([{ tag_name: 'v2', assets: [asset('a.wgt'), asset('b.wgt')] }], 'v2');
+test('several packages in a release are all returned, none picked', async (t) => {
+    const gh = await fakeGitHub([
+        { tag_name: 'v3-tv', assets: [asset('other.wgt')] },
+        { tag_name: 'v2', assets: [asset('notes.txt'), asset('tv.wgt'), asset('androidtv.wgt'), asset('tv-debug.tpk'), asset('App.wgt'), asset('app.wgt')] }
+    ], 'v2');
     process.env.TBOX_GITHUB_API = gh.url;
     t.after(async () => { delete process.env.TBOX_GITHUB_API; await gh.close(); });
-    const logs = [];
-    assert.strictEqual((await resolveGitHubRelease('me/tools', (m) => logs.push(m))).name, 'a.wgt');
-    assert.match(logs.join('\n'), /several packages/);
+    const names = async (spec) => (await resolveGitHubRelease(spec)).assets.map((a) => a.name);
+
+    assert.deepStrictEqual(await names('me/tools'), ['tv.wgt', 'androidtv.wgt', 'tv-debug.tpk', 'App.wgt', 'app.wgt']);
+    assert.deepStrictEqual(await names('me/tools:tv'), ['tv.wgt', 'androidtv.wgt', 'tv-debug.tpk']);
+    assert.deepStrictEqual(await names('me/tools:debug'), ['tv-debug.tpk']);
+    // A full file name means that file, even when other names contain it.
+    assert.deepStrictEqual(await names('me/tools:TV.wgt'), ['tv.wgt']);
+    // Names that differ only in case: the one typed, or both when neither is.
+    assert.deepStrictEqual(await names('me/tools:App.wgt'), ['App.wgt']);
+    assert.deepStrictEqual(await names('me/tools:app.wgt'), ['app.wgt']);
+    assert.deepStrictEqual(await names('me/tools:APP.wgt'), ['App.wgt', 'app.wgt']);
 });

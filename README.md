@@ -71,11 +71,11 @@ On your computer (Node 18+), from a checkout of this repo. The certificate lives
 
 Any `.wgt` / `.tpk` works, whoever built it: the Installer drops the package's own signatures and signs it with your certificate before installing.
 
-- **Browser:** open the address shown on the TV, enter the PIN, drop a `.wgt`, or paste a URL / `owner/repo` (installs that repo's latest GitHub release; `owner/repo:name` picks the package whose file name contains `name` when a release has several).
+- **Browser:** open the address shown on the TV, enter the PIN, drop a `.wgt`, or paste a URL / `owner/repo` (installs that repo's latest GitHub release; `owner/repo:name` looks for packages whose file name contains `name`). When the release has several packages, the page lists them and installs the one you choose.
 - **Command line:**
   ```sh
   npm run push -- dist/ytmod.wgt --tv 192.168.1.20 --pin 123456   # remembered in .tvrc.json
-  npm run push -- --url jellyfin/jellyfin-tizen
+  npm run push -- --url jellyfin/jellyfin-tizen                   # asks which package when the release has several
   ```
 - **On the TV:** the app list supports Open and Uninstall with the remote (▲▼, OK, BACK).
 

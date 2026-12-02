@@ -208,6 +208,72 @@ test('LAN page is served at /', async (t) => {
     assert.match(String(res.body), /TV Installer/);
 });
 
+// A GitHub whose repo me/tools has one Latest release with the given packages
+// ({ file name: buffer }), each downloadable from the same server.
+function startFakeGitHub(t, packages) {
+    const server = http.createServer((req, res) => {
+        const base = `http://127.0.0.1:${server.address().port}`;
+        if (req.url === '/repos/me/tools/releases/latest') {
+            res.setHeader('Content-Type', 'application/json');
+            return res.end(JSON.stringify({
+                tag_name: 'v2.0.0',
+                assets: [{ name: 'notes.txt', browser_download_url: base + '/dl/notes.txt', size: 5 }].concat(Object.keys(packages).map((name) => (
+                    { name, browser_download_url: `${base}/dl/${name}`, size: packages[name].length })))
+            }));
+        }
+        const file = packages[req.url.replace('/dl/', '')];
+        if (!file) { res.statusCode = 404; return res.end('{}'); }
+        res.end(file);
+    });
+    return new Promise((resolve) => server.listen(0, '127.0.0.1', () => {
+        process.env.TBOX_GITHUB_API = `http://127.0.0.1:${server.address().port}`;
+        t.after(() => { delete process.env.TBOX_GITHUB_API; return new Promise((r) => server.close(r)); });
+        resolve(process.env.TBOX_GITHUB_API);
+    }));
+}
+
+test('a release with several packages installs none and lists them; the chosen one installs', async (t) => {
+    await startFakeGitHub(t, {
+        'jelly.wgt': await makeWgt({ pkg: 'JellyFin01', name: 'Jelly' }),
+        'demo.wgt': await makeWgt({ name: 'Demo' })
+    });
+    const { port, fake, inst } = await setup(t, { sdbHandlers: [[/^0 vd_appinstall /, 'install completed\n']] });
+    const res = await call(port, 'POST', '/api/install-url', { json: { url: 'me/tools' } });
+    assert.strictEqual(res.status, 300);
+    assert.strictEqual(res.body.code, 'CHOOSE_PACKAGE');
+    assert.strictEqual(res.body.error, 'Release v2.0.0 of me/tools has 2 packages: jelly.wgt, demo.wgt. Choose one, e.g. me/tools:jelly.wgt.');
+    assert.strictEqual(res.body.repo, 'me/tools');
+    assert.strictEqual(res.body.tag, 'v2.0.0');
+    assert.deepStrictEqual(res.body.choices.map((c) => c.name), ['jelly.wgt', 'demo.wgt']);
+    assert.ok(res.body.choices[1].size > 0);
+    assert.strictEqual(fake.commands.length, 0);
+    assert.strictEqual(inst.state.busy, false);
+    assert.ok(!inst.state.log.some((l) => /^Error/.test(l.msg)), 'asking for a choice is not logged as an error');
+
+    const chosen = await call(port, 'POST', '/api/install-url', { json: { url: res.body.choices[1].url } });
+    assert.strictEqual(chosen.status, 200, JSON.stringify(chosen.body));
+    assert.strictEqual(chosen.body.ok, true);
+    assert.strictEqual(chosen.body.name, 'Demo');
+    assert.strictEqual(fake.commands.length, 1);
+});
+
+test('a file name that owner/repo:name cannot express is not suggested that way', async (t) => {
+    await startFakeGitHub(t, { 'jelly+tv.wgt': await makeWgt(), 'demo.wgt': await makeWgt() });
+    const { port } = await setup(t);
+    const res = await call(port, 'POST', '/api/install-url', { json: { url: 'me/tools' } });
+    assert.strictEqual(res.status, 300);
+    assert.strictEqual(res.body.error, 'Release v2.0.0 of me/tools has 2 packages: jelly+tv.wgt, demo.wgt. Choose one.');
+});
+
+test('a release with one package installs it without asking', async (t) => {
+    await startFakeGitHub(t, { 'demo.wgt': await makeWgt() });
+    const { port, fake } = await setup(t);
+    const res = await call(port, 'POST', '/api/install-url', { json: { url: 'me/tools' } });
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.packageId, 'AbCdE12345');
+    assert.strictEqual(fake.commands.length, 1);
+});
+
 const certBody = (duids) => ({
     author: makeP12({ cn: 'Jelly2Sams', issuer: 'Samsung VD Author CA' }).toString('base64'),
     distributor: makeP12({ cn: 'TizenSDK', issuer: 'VD DEVELOPER Public CA Class', duids }).toString('base64'),

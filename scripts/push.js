@@ -4,7 +4,7 @@
 // Sends a .wgt/.tpk to the TV Installer over the LAN.
 //
 //   npm run push -- dist/ytmod.wgt --tv 192.168.1.20 --pin 123456
-//   npm run push -- --url owner/repo          # TV downloads the latest GitHub release
+//   npm run push -- --url owner/repo          # TV downloads the latest GitHub release (asks which package if it has several)
 //   npm run push -- --cert                    # upload certs/ so the TV signs every install
 //
 // --tv and --pin can also come from TV_HOST / TV_PIN, or from .tvrc.json
@@ -13,10 +13,12 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const readline = require('readline');
 
 const ROOT = path.resolve(__dirname, '..');
 const RC = path.join(ROOT, '.tvrc.json');
 const { signingConfig } = require('./lib/sign');
+const { RELEASE_SPEC_RE } = require('../packages/fetch-lite');
 
 function parseArgs(argv) {
     const out = { files: [] };
@@ -48,6 +50,39 @@ function request(opts, body) {
         if (body) req.write(body);
         req.end();
     });
+}
+
+function sizeText(bytes) {
+    if (!bytes) return '';
+    return bytes >= 1048576 ? `(${(bytes / 1048576).toFixed(1)} MB)` : `(${Math.max(1, Math.round(bytes / 1024))} KB)`;
+}
+
+// The release has several packages and the TV installed none. Lists them and
+// asks which one; resolves the chosen one, or null when there is nobody to ask
+// or no choice was made.
+async function choosePackage(body) {
+    console.log(`Release ${body.tag} of ${body.repo} has ${body.choices.length} packages:`);
+    body.choices.forEach((c, i) => console.log(`  ${i + 1}) ${c.name}  ${sizeText(c.size)}`));
+    if (!process.stdin.isTTY) {
+        // owner/repo:name only takes names made of letters, digits, "_", "." and "-".
+        if (body.choices.every((c) => RELEASE_SPEC_RE.test(`${body.repo}:${c.name}`))) {
+            console.error(`Choose one with --url ${body.repo}:<file name>`);
+        } else {
+            console.error('Choose one with --url <its address>:');
+            body.choices.forEach((c) => console.error(`  ${c.url}`));
+        }
+        return null;
+    }
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await new Promise((resolve) => {
+        // Ctrl-D or Ctrl-C closes the prompt without an answer: same as Enter.
+        rl.once('close', () => resolve(''));
+        rl.question(`Install which one? [1-${body.choices.length}, Enter to cancel] `, resolve);
+    });
+    rl.close();
+    const choice = /^\d+$/.test(answer.trim()) ? body.choices[Number(answer.trim()) - 1] : null;
+    if (!choice) console.error('Nothing installed.');
+    return choice || null;
 }
 
 async function main() {
@@ -84,9 +119,18 @@ async function main() {
             return;
         }
     } else if (args.url) {
+        const installUrl = (url) => {
+            const body = Buffer.from(JSON.stringify({ url }));
+            return request({ host, port, method: 'POST', path: '/api/install-url' + q, headers: { 'X-PIN': pin, 'Content-Type': 'application/json', 'Content-Length': body.length } }, body);
+        };
         console.log(`Asking the TV to install ${args.url} ...`);
-        const body = Buffer.from(JSON.stringify({ url: args.url }));
-        res = await request({ host, port, method: 'POST', path: '/api/install-url' + q, headers: { 'X-PIN': pin, 'Content-Type': 'application/json', 'Content-Length': body.length } }, body);
+        res = await installUrl(args.url);
+        if (res.body.code === 'CHOOSE_PACKAGE' && res.body.choices) {
+            const choice = await choosePackage(res.body);
+            if (!choice) process.exit(2);
+            console.log(`Asking the TV to install ${choice.name} ...`);
+            res = await installUrl(choice.url);
+        }
     } else {
         const file = args.files[0];
         if (!file || !fs.existsSync(file)) {
