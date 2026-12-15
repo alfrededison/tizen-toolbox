@@ -1,8 +1,13 @@
 {
   "name": "@tizen-toolbox/sdb-core",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Minimal SDB client for Tizen TV apps that talk to their own sdbd (Developer Mode host 127.0.0.1).",
   "main": "index.js",
   "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alfrededison/tizen-toolbox.git",
+    "directory": "packages/sdb-core"
+  },
   "private": true
 }

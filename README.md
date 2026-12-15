@@ -140,7 +140,7 @@ The workflow (`.github/workflows/release.yml`) works out what the tag releases, 
 
 - The three packages share one version, the one in this repo's `package.json`; `npm run bump:packages` moves them together and `npm run pack` writes the files to `dist/packages/`.
 - A release is never changed afterwards: the other repo's lock file records each file's hash. To pick up a fix, release a new version here and change the tag in the other repo's addresses.
-- `dev-tools` gives a project `tbox-build`, `tbox-sign`, `tbox-cert`, `tbox-push` and `tbox-bump`. They work on the folder they are run in: one app (a `config.xml` next to `package.json`) or several under `apps/`, with `certs/`, `build/` and `dist/` beside them.
+- `dev-tools` gives a project `tbox-build`, `tbox-sign`, `tbox-cert`, `tbox-push` and `tbox-bump`. They work on the project they are run in (found from any folder inside it, or named by `TBOX_ROOT`): one app (a `config.xml` next to `package.json`) or several under `apps/`, with `certs/`, `build/` and `dist/` beside them. `tizen.js`, which does the signing, is pinned to a commit.
 - `sdb-core/fake-sdbd` is the fake sdbd the tests here use; other repos' tests can use it too.
 
 ## Signing
@@ -167,7 +167,7 @@ phone / laptop ──HTTP + PIN──▶ Installer service (Node, on the TV, :80
 ## Development
 
 ```sh
-npm test                      # sdb-core, fetch-lite, tizen-sign, installer API (fake sdbd), built bundle smoke tests
+npm test                      # sdb-core, fetch-lite, tizen-sign, dev-tools, installer API (fake sdbd), built bundle smoke tests (after a build)
 npm run build -- installer    # build the app
 npm run pack                  # the shared packages -> dist/packages/*.tgz
 ```

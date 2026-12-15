@@ -1,8 +1,13 @@
 {
   "name": "@tizen-toolbox/dev-tools",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Build, sign, certificate, push and version tools for Tizen TV apps made the tizen-toolbox way (ES5 service bundle, .wgt, Samsung certificate).",
   "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alfrededison/tizen-toolbox.git",
+    "directory": "packages/dev-tools"
+  },
   "private": true,
   "bin": {
     "tbox-build": "build.js",
@@ -19,7 +24,7 @@
     "jszip": "^3.10.1"
   },
   "optionalDependencies": {
-    "tizen": "https://github.com/reisxd/tizen.js/tarball/main"
+    "tizen": "https://github.com/reisxd/tizen.js/tarball/45b00106149d0c8eff74ead4a979c909dd80efd6"
   },
   "peerDependencies": {
     "@tizen-toolbox/fetch-lite": "*"

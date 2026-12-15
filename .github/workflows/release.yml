@@ -52,13 +52,16 @@ jobs:
           echo "Releasing: ${title:-nothing (build only)}"
 
       - run: npm install
-      - run: npm test
 
+      # Always built, and before the tests: some of them run the built
+      # bundle and are skipped without it, and a packages release should
+      # prove that its build tools still build the Installer.
       # Unsigned on purpose: a Samsung certificate only works on the TVs it
       # lists, so each user's own Installer (or Apps2Samsung) signs the package.
       - name: Build the Installer
-        if: steps.app.outputs.app != 'packages'
         run: npm run build -- installer
+
+      - run: npm test
 
       - name: Pack the shared packages
         if: steps.app.outputs.app != 'installer'

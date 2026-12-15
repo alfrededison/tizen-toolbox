@@ -1,6 +1,6 @@
 {
   "name": "tizen-toolbox",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Self-made Samsung Tizen TV tools that use Developer Mode host 127.0.0.1: a LAN app installer, and the shared packages other apps are built with.",
   "license": "GPL-3.0-only",

@@ -1,10 +1,8 @@
 'use strict';
 
-// The project these tools work on: where `npm run` was started, which is the
-// folder with the project's package.json. Everything they read and write
-// (apps/ or config.xml, certs/, build/, dist/, .tvrc.json) is relative to it,
-// so the same tools serve every repo that installs this package.
+// The project these tools work on: TBOX_ROOT if set, otherwise found from the
+// folder the command was started in (see find-root.js).
 
 const path = require('path');
 
-module.exports = path.resolve(process.env.TBOX_ROOT || process.cwd());
+module.exports = process.env.TBOX_ROOT ? path.resolve(process.env.TBOX_ROOT) : require('./find-root')(process.cwd());
