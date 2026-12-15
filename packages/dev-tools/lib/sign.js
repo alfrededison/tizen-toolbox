@@ -25,7 +25,7 @@ const path = require('path');
 const os = require('os');
 const JSZip = require('jszip');
 
-const ROOT = path.resolve(__dirname, '..', '..');
+const ROOT = require('./root');
 const CERTS_DIR = path.join(ROOT, 'certs');
 const TIZEN_SDK_DIST_PW = 'tizenpkcs12passfordsigner';
 

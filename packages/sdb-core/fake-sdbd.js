@@ -1,13 +1,14 @@
 'use strict';
 
-// A tiny fake sdbd for tests. It speaks just enough of the protocol:
+// A tiny fake sdbd for tests (modern Node; not part of what runs on the TV:
+// index.js does not load it). It speaks just enough of the protocol:
 // CNXN handshake, OPEN of "shell:<cmd>", WRTE replies and CLSE.
 // `handlers` maps a shell command (string or RegExp) to output text, an
 // array of chunks, or a function(cmd) returning those. Unknown commands are
 // refused with CLSE (like sdbd does for unknown services).
 
 const net = require('net');
-const { PacketReader, encodePacket, CMD } = require('../packages/sdb-core');
+const { PacketReader, encodePacket, CMD } = require('./index');
 
 function startFakeSdbd(handlers, opts = {}) {
     const commands = [];

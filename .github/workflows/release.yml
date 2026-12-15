@@ -1,15 +1,16 @@
 name: Build and release
 
-# One tag per app release:
-#   v1.2.3        -> TV Installer 1.2.3   (attaches installer-unsigned.wgt, marked "Latest")
-#   ytmod-v0.2.0  -> YT Mod 0.2.0         (attaches ytmod-unsigned.wgt)
-# Bump first with `npm run bump:installer -- patch` / `npm run bump:ytmod -- patch`;
-# the tag must match the app's config.xml version.
-# Running the workflow by hand on a branch builds and tests every app without releasing.
+# One tag per release:
+#   v1.2.3            -> TV Installer 1.2.3      (attaches installer-unsigned.wgt, marked "Latest")
+#   packages-v1.0.0   -> Shared packages 1.0.0   (attaches sdb-core.tgz, fetch-lite.tgz, dev-tools.tgz,
+#                                                 which other repos install by their release address)
+# Bump first with `npm run bump:installer -- patch` / `npm run bump:packages -- patch`;
+# the tag must match apps/installer/config.xml, or package.json for the packages.
+# Running the workflow by hand on a branch builds, tests and packs everything without releasing.
 
 on:
   push:
-    tags: ['v*.*.*', 'ytmod-v*.*.*']
+    tags: ['v*.*.*', 'packages-v*.*.*']
   workflow_dispatch:
 
 jobs:
@@ -23,20 +24,25 @@ jobs:
         with:
           node-version: 22
 
-      - name: Work out which app this tag releases
+      - name: Work out what this tag releases
         id: app
         run: |
           ref="$GITHUB_REF_NAME"
           app=""; version=""; title=""
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             case "$ref" in
-              ytmod-v*) app=ytmod;     version="${ref#ytmod-v}"; title="YT Mod $version" ;;
-              v*)       app=installer; version="${ref#v}";       title="TV Installer $version" ;;
+              packages-v*)
+                app=packages; version="${ref#packages-v}"; title="Shared packages $version"
+                source_file="package.json"
+                source_version=$(node -p "require('./package.json').version") ;;
+              v*)
+                app=installer; version="${ref#v}"; title="TV Installer $version"
+                source_file="apps/installer/config.xml"
+                source_version=$(sed -n 's/.*<widget[^>]*version="\([^"]*\)".*/\1/p' "$source_file") ;;
               *) echo "::error::Unknown tag $ref"; exit 1 ;;
             esac
-            config_version=$(sed -n 's/.*<widget[^>]*version="\([^"]*\)".*/\1/p' "apps/$app/config.xml")
-            if [ "$config_version" != "$version" ]; then
-              echo "::error::Tag $ref does not match apps/$app/config.xml version $config_version"
+            if [ "$source_version" != "$version" ]; then
+              echo "::error::Tag $ref does not match $source_file version $source_version"
               exit 1
             fi
           fi
@@ -50,26 +56,51 @@ jobs:
 
       # Unsigned on purpose: a Samsung certificate only works on the TVs it
       # lists, so each user's own Installer (or Apps2Samsung) signs the package.
-      - name: Build
-        run: npm run build -- ${{ steps.app.outputs.app }}
+      - name: Build the Installer
+        if: steps.app.outputs.app != 'packages'
+        run: npm run build -- installer
+
+      - name: Pack the shared packages
+        if: steps.app.outputs.app != 'installer'
+        run: npm run pack
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wgt
-          path: dist/*.wgt
+          name: dist
+          path: |
+            dist/*.wgt
+            dist/packages/*.tgz
 
-      - name: Release
-        if: steps.app.outputs.app != ''
+      - name: Release the Installer
+        if: steps.app.outputs.app == 'installer'
         uses: softprops/action-gh-release@v2
         with:
           name: ${{ steps.app.outputs.title }}
-          files: dist/${{ steps.app.outputs.app }}-unsigned.wgt
-          # Keep the Installer as the repo's "Latest" release, so plain
-          # owner/repo installs it; owner/repo:ytmod finds YT Mod releases.
-          make_latest: ${{ steps.app.outputs.app == 'installer' }}
+          files: dist/installer-unsigned.wgt
+          make_latest: true
           body: |
             ${{ steps.app.outputs.title }}
 
             Install from the TV Installer's browser page or with
-            `npm run push -- --url ${{ github.repository }}:${{ steps.app.outputs.app }}`.
+            `npm run push -- --url ${{ github.repository }}`.
             The package is unsigned; the Installer signs it with your certificate.
+
+      # Not "Latest", and no .wgt inside: the Installer's release lookup, and
+      # anyone opening the releases page for the Installer, pass these by.
+      - name: Release the shared packages
+        if: steps.app.outputs.app == 'packages'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ steps.app.outputs.title }}
+          files: dist/packages/*.tgz
+          make_latest: false
+          fail_on_unmatched_files: true
+          body: |
+            ${{ steps.app.outputs.title }}: the packages other repos build Tizen TV apps with.
+
+            In the other repo's package.json:
+            ```json
+            "@tizen-toolbox/sdb-core": "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/sdb-core.tgz",
+            "@tizen-toolbox/fetch-lite": "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/fetch-lite.tgz",
+            "@tizen-toolbox/dev-tools": "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/dev-tools.tgz"
+            ```

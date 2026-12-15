@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 'use strict';
 
-// Builds every app under apps/ that has a config.xml into dist/<app>.wgt.
+// Builds the project's Tizen apps into dist/<app>.wgt. A project is either
+// one app (config.xml next to package.json; named by "tbox.app" in
+// package.json, else by the package name) or several under apps/<name>/.
 //
-//   npm run build                 # all apps
-//   npm run build -- installer    # one app
+//   tbox-build                 # every app
+//   tbox-build installer       # one app of a project with apps/
 //
 // Steps per app:
-//   1. Bundle the Tizen service with ncc (pulls in packages/* and npm deps).
+//   1. Bundle the Tizen service with ncc (pulls in its npm dependencies).
 //   2. Transpile the bundle with Babel down to ES5 / Node 4 so it runs on
 //      old Tizen Node runtimes, and verify the result parses as ES5.
 //   3. Stage config.xml, icon, ui/, service/web/ and the bundle into build/<app>.
 //   4. Zip into a .wgt and sign it if a certificate is configured
-//      (see scripts/lib/sign.js); otherwise emit <app>-unsigned.wgt, which
+//      (see lib/sign.js); otherwise emit <app>-unsigned.wgt, which
 //      Apps2Samsung can still install because it re-signs packages itself.
 
 const fs = require('fs');
@@ -23,7 +25,7 @@ const acorn = require('acorn');
 const JSZip = require('jszip');
 const { signZipBuffer, whyCannotSign, describeSigning } = require('./lib/sign');
 
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = require('./lib/root');
 const APPS_DIR = path.join(ROOT, 'apps');
 const BUILD_DIR = path.join(ROOT, 'build');
 const DIST_DIR = path.join(ROOT, 'dist');
@@ -76,8 +78,7 @@ async function bundleService(appDir) {
     return { code: result.code, assets };
 }
 
-async function buildApp(name) {
-    const appDir = path.join(APPS_DIR, name);
+async function buildApp(name, appDir) {
     const configPath = path.join(appDir, 'config.xml');
     if (!fs.existsSync(configPath)) {
         console.log(`- ${name}: no config.xml, skipped`);
@@ -140,11 +141,28 @@ async function buildApp(name) {
     return outFile;
 }
 
+// [{ name, dir }] for the project at ROOT.
+function projectApps() {
+    if (fs.existsSync(path.join(ROOT, 'config.xml'))) {
+        let pkg = {};
+        try { pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')); } catch (e) { /* named by the folder */ }
+        const name = (pkg.tbox && pkg.tbox.app) || String(pkg.name || path.basename(ROOT)).replace(/^@[^/]+\//, '');
+        return [{ name, dir: ROOT }];
+    }
+    if (!fs.existsSync(APPS_DIR)) throw new Error(`Nothing to build in ${ROOT}: no config.xml and no apps/ folder`);
+    return fs.readdirSync(APPS_DIR)
+        .filter((d) => fs.statSync(path.join(APPS_DIR, d)).isDirectory())
+        .map((d) => ({ name: d, dir: path.join(APPS_DIR, d) }));
+}
+
 async function main() {
     const only = process.argv.slice(2).filter((a) => !a.startsWith('-'));
-    const apps = only.length ? only : fs.readdirSync(APPS_DIR).filter((d) => fs.statSync(path.join(APPS_DIR, d)).isDirectory());
-    console.log('Building: ' + apps.join(', '));
-    for (const app of apps) await buildApp(app);
+    const all = projectApps();
+    const unknown = only.filter((n) => !all.some((a) => a.name === n));
+    if (unknown.length) throw new Error(`No such app: ${unknown.join(', ')} (this project has: ${all.map((a) => a.name).join(', ')})`);
+    const apps = only.length ? all.filter((a) => only.includes(a.name)) : all;
+    console.log('Building: ' + apps.map((a) => a.name).join(', '));
+    for (const app of apps) await buildApp(app.name, app.dir);
 }
 
 main().catch((err) => {

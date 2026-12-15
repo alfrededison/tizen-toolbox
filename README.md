@@ -2,16 +2,19 @@
 
 Self-made apps for Samsung Tizen TVs that use the **Developer Mode host = 127.0.0.1** trick: with the Host PC IP set to the TV itself, an app on the TV can talk to the TV's own `sdbd` and do what Tizen Studio does from a computer — install packages, launch apps in debug mode, and so on.
 
-Two apps, one shared core:
+One app, and the packages it shares with others:
 
 | Path | What it is | Status |
 | --- | --- | --- |
 | `apps/installer` | **TV Installer** — install `.wgt`/`.tpk` over your LAN from a phone/computer browser or `npm run push`, list/open/uninstall apps. | v1.2.0, tested on a Tizen 6.5 TV |
-| `apps/ytmod` | **YT Mod** — YouTube TV with the TizenTube userscript (ad blocking, SponsorBlock) injected over DevTools; bundled + pinned, switchable to any npm version on the TV. See [apps/ytmod](apps/ytmod/README.md). | v0.1.2, tested on a Tizen 6.5 TV |
-| `packages/sdb-core` | Minimal SDB client (handshake, shell, `vd_appinstall`, `vd_appuninstall`, `debug`) shared by both apps. | tested against a fake sdbd |
-| `packages/fetch-lite` | Small HTTP(S) downloader shared by both apps (redirects, size cap, GitHub release lookup). | |
+| `packages/sdb-core` | Minimal SDB client (handshake, shell, `vd_appinstall`, `vd_appuninstall`, `debug`), with a fake sdbd for tests. | tested against the fake sdbd |
+| `packages/fetch-lite` | Small HTTP(S) downloader (redirects, size cap, GitHub release lookup). | |
+| `packages/tizen-sign` | ES5 port of tizen.js's signer, so the Installer can sign packages on the TV. | |
+| `packages/dev-tools` | The build, sign, certificate, push and version tools behind the `npm run` commands below. | |
 
-Why: TizenBrew and TizenTube keep breaking, and keeping the host on 127.0.0.1 used to block installing other apps. With the Installer on the TV, the host can stay on 127.0.0.1 permanently and every other app (including the YouTube mod) is installed from the TV itself.
+**YT Mod** (YouTube TV with TizenTube and Screen Time) lives in its own repo now: [alfrededison/tizen-ytmod](https://github.com/alfrededison/tizen-ytmod). It is built with `sdb-core`, `fetch-lite` and `dev-tools` from here (see [Shared packages](#shared-packages)).
+
+Why: TizenBrew and TizenTube keep breaking, and keeping the host on 127.0.0.1 used to block installing other apps. With the Installer on the TV, the host can stay on 127.0.0.1 permanently and every other app (including [YT Mod](https://github.com/alfrededison/tizen-ytmod)) is installed from the TV itself.
 
 ## One-time setup
 
@@ -74,7 +77,7 @@ Any `.wgt` / `.tpk` works, whoever built it: the Installer drops the package's o
 - **Browser:** open the address shown on the TV, enter the PIN, drop a `.wgt`, or paste a URL / `owner/repo` (installs that repo's latest GitHub release; `owner/repo:name` looks for packages whose file name contains `name`). When the release has several packages, the page lists them and installs the one you choose.
 - **Command line:**
   ```sh
-  npm run push -- dist/ytmod.wgt --tv 192.168.1.20 --pin 123456   # remembered in .tvrc.json
+  npm run push -- some-app.wgt --tv 192.168.1.20 --pin 123456    # remembered in .tvrc.json
   npm run push -- --url jellyfin/jellyfin-tizen                   # asks which package when the release has several
   ```
 - **On the TV:** the app list supports Open and Uninstall with the remote (▲▼, OK, BACK).
@@ -89,12 +92,9 @@ Re-signing means an app is installed under your author certificate. An app that 
 
 ## Installing YT Mod
 
-```sh
-npm run build -- ytmod
-npm run push -- dist/ytmod-unsigned.wgt          # or: npm run push -- --url alfrededison/tizen-toolbox:ytmod
-```
+Paste `alfrededison/tizen-ytmod` in the Installer's browser page, or `npm run push -- --url alfrededison/tizen-ytmod`. Details: [tizen-ytmod](https://github.com/alfrededison/tizen-ytmod).
 
-Then open **YT Mod** on the TV. Details, settings and troubleshooting: [apps/ytmod/README.md](apps/ytmod/README.md).
+If YT Mod was installed from this repo (`alfrededison/tizen-toolbox:ytmod`, up to 0.1.2), install it once from the new address: it is the same app with the same data, and the Installer then checks the new repo for updates.
 
 ## Updating the Installer
 
@@ -109,20 +109,39 @@ Releases are unsigned, so anyone can install them with their own certificate. On
 
 ## Releasing
 
-Each app is released on its own, from `main`, by pushing a tag that matches its version:
+Releases are made from `main` by pushing a tag that matches a version:
 
-| App | Bump | Tag | Release asset |
+| What | Bump | Tag | Release assets |
 | --- | --- | --- | --- |
-| TV Installer | `npm run bump:installer -- patch` | `v1.0.1` | `installer-unsigned.wgt` (marked *Latest*) |
-| YT Mod | `npm run bump:ytmod -- patch` | `ytmod-v0.1.2` | `ytmod-unsigned.wgt` |
+| TV Installer | `npm run bump:installer -- patch` | `v1.2.1` | `installer-unsigned.wgt` (marked *Latest*) |
+| Shared packages | `npm run bump:packages -- patch` | `packages-v1.0.1` | `sdb-core.tgz`, `fetch-lite.tgz`, `dev-tools.tgz` |
 
 ```sh
-npm run bump:ytmod -- patch          # updates config.xml, package.json, the service VERSION and package-lock
-git commit -am "YT Mod 0.1.2" && git push
-git tag ytmod-v0.1.2 && git push origin ytmod-v0.1.2
+npm run bump:installer -- patch      # updates config.xml, package.json, the service VERSION and package-lock
+git commit -am "Installer 1.2.1" && git push
+git tag v1.2.1 && git push origin v1.2.1
 ```
 
-The workflow (`.github/workflows/release.yml`) works out the app from the tag, fails if the tag doesn't match `apps/<app>/config.xml`, runs the tests, builds only that app and publishes a GitHub release with its `.wgt`. Installer releases stay the repo's *Latest* release, so `alfrededison/tizen-toolbox` alone still means the Installer; `alfrededison/tizen-toolbox:ytmod` (or `:installer`) picks the newest release that contains that app. Running the workflow by hand on a branch builds and tests everything without releasing.
+The workflow (`.github/workflows/release.yml`) works out what the tag releases, fails if the tag doesn't match the version (`apps/installer/config.xml`, or `package.json` for the packages), runs the tests, builds and publishes a GitHub release. Only Installer releases are the repo's *Latest*, so `alfrededison/tizen-toolbox` always means the Installer. Running the workflow by hand on a branch builds, tests and packs everything without releasing.
+
+### Shared packages
+
+`sdb-core`, `fetch-lite` and `dev-tools` are used by other repos without npm's registry: a `packages-v<version>` release carries one `.tgz` per package, and the other repo names those files in its `package.json`:
+
+```json
+"dependencies": {
+  "@tizen-toolbox/sdb-core": "https://github.com/alfrededison/tizen-toolbox/releases/download/packages-v1.0.0/sdb-core.tgz",
+  "@tizen-toolbox/fetch-lite": "https://github.com/alfrededison/tizen-toolbox/releases/download/packages-v1.0.0/fetch-lite.tgz"
+},
+"devDependencies": {
+  "@tizen-toolbox/dev-tools": "https://github.com/alfrededison/tizen-toolbox/releases/download/packages-v1.0.0/dev-tools.tgz"
+}
+```
+
+- The three packages share one version, the one in this repo's `package.json`; `npm run bump:packages` moves them together and `npm run pack` writes the files to `dist/packages/`.
+- A release is never changed afterwards: the other repo's lock file records each file's hash. To pick up a fix, release a new version here and change the tag in the other repo's addresses.
+- `dev-tools` gives a project `tbox-build`, `tbox-sign`, `tbox-cert`, `tbox-push` and `tbox-bump`. They work on the folder they are run in: one app (a `config.xml` next to `package.json`) or several under `apps/`, with `certs/`, `build/` and `dist/` beside them.
+- `sdb-core/fake-sdbd` is the fake sdbd the tests here use; other repos' tests can use it too.
 
 ## Signing
 
@@ -148,8 +167,9 @@ phone / laptop ──HTTP + PIN──▶ Installer service (Node, on the TV, :80
 ## Development
 
 ```sh
-npm test                      # sdb-core, installer API, YT Mod flow (fake sdbd / DevTools / npm registry), built bundle smoke tests
-npm run build -- installer    # build one app
+npm test                      # sdb-core, fetch-lite, tizen-sign, installer API (fake sdbd), built bundle smoke tests
+npm run build -- installer    # build the app
+npm run pack                  # the shared packages -> dist/packages/*.tgz
 ```
 
 `TBOX_SDB_PORT`, `TBOX_DEVAPI_URL` and `TBOX_TMP_DIR` let you run the built service on a computer against fakes (see `test/`).
@@ -159,7 +179,6 @@ npm run build -- installer    # build one app
 - Whether the service's `on-boot` auto-start works with public-level signing.
 - How long re-signing a large package takes on the TV's CPU.
 - Uninstall from the Installer is unreliable: on one TV it started failing with `uninstall failed[132]` for every app (while installs still worked), even on a commit where it had worked, and Apps2Samsung could still uninstall. The cause is unknown. If it fails, delete the app from the TV's Apps screen.
-- YT Mod: which host the DevTools port answers on (it tries 127.0.0.1, then the TV's LAN IP), and that `Page.setBypassCSP` and key registration behave as in TizenTube's injector.
 
 ## Credits & license
 

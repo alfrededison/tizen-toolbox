@@ -35,6 +35,9 @@ function get(url, opts, redirectsLeft) {
                 res.resume();
                 if (redirectsLeft <= 0) return reject(new Error('Too many redirects'));
                 var next = urlLib.resolve(url, res.headers.location);
+                if (opts.strictTls && parsed.protocol === 'https:' && !/^https:/i.test(next)) {
+                    return reject(new Error('Refusing a redirect from https to ' + next));
+                }
                 return resolve(get(next, opts, redirectsLeft - 1));
             }
             if (res.statusCode !== 200) {
@@ -43,11 +46,12 @@ function get(url, opts, redirectsLeft) {
             }
             var chunks = [];
             var total = 0;
+            var cap = opts.maxBytes || MAX_BYTES;
             res.on('data', function (c) {
                 total += c.length;
-                if (total > MAX_BYTES) {
+                if (total > cap) {
                     req.abort();
-                    return reject(new Error('Download larger than ' + MAX_BYTES + ' bytes'));
+                    return reject(new Error('Download larger than ' + cap + ' bytes'));
                 }
                 chunks.push(c);
             });
@@ -65,10 +69,13 @@ function get(url, opts, redirectsLeft) {
 
 // Some older TVs ship outdated root certificates. Retry without verification
 // only if the failure is a certificate problem, and say so in the log.
+// opts.strictTls turns that retry off, for downloads whose content nothing
+// else vouches for (a script that will run in a page, say), and also refuses
+// a redirect from https down to http. opts.maxBytes lowers the size cap.
 function download(url, opts, log) {
     return get(url, opts).catch(function (err) {
         var certProblem = /certificate|CERT_|self.signed|unable to verify/i.test(String(err && (err.code || err.message)));
-        if (!certProblem || (opts && opts.insecure)) throw err;
+        if (!certProblem || (opts && (opts.insecure || opts.strictTls))) throw err;
         if (log) log('TLS verification failed (' + (err.code || err.message) + '); retrying without verification');
         var o = {};
         for (var k in opts) o[k] = opts[k];
@@ -83,7 +90,7 @@ function download(url, opts, log) {
 //                      case counts only to tell two such names apart), from the
 //                      newest published release that has any (so repos that
 //                      release several apps separately work, e.g.
-//                      "alfrededison/tizen-toolbox:ytmod").
+//                      "alfrededison/tizen-toolbox:installer").
 // Resolves { repo, tag, assets: [{ name, url, size }] } with at least one
 // asset. With several, the caller asks the user which one to install: none is
 // picked here.
@@ -145,4 +152,4 @@ function resolveGitHubRelease(spec, log) {
     });
 }
 
-module.exports = { download: download, resolveGitHubRelease: resolveGitHubRelease, RELEASE_SPEC_RE: RELEASE_SPEC_RE };
+module.exports = { download: download, resolveGitHubRelease: resolveGitHubRelease, githubApi: githubApi, RELEASE_SPEC_RE: RELEASE_SPEC_RE };

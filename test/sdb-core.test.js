@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const sdb = require('../packages/sdb-core');
-const { startFakeSdbd } = require('./fake-sdbd');
+const { startFakeSdbd } = require('../packages/sdb-core/fake-sdbd');
 
 test('packet encode/decode round trip', () => {
     const packets = [];

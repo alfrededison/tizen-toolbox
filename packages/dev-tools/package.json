@@ -1,0 +1,30 @@
+{
+  "name": "@tizen-toolbox/dev-tools",
+  "version": "1.0.0",
+  "description": "Build, sign, certificate, push and version tools for Tizen TV apps made the tizen-toolbox way (ES5 service bundle, .wgt, Samsung certificate).",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "bin": {
+    "tbox-build": "build.js",
+    "tbox-sign": "sign.js",
+    "tbox-cert": "cert.js",
+    "tbox-push": "push.js",
+    "tbox-bump": "bump.js"
+  },
+  "dependencies": {
+    "@babel/core": "^7.26.0",
+    "@babel/preset-env": "^7.26.0",
+    "@vercel/ncc": "^0.38.3",
+    "acorn": "^8.14.0",
+    "jszip": "^3.10.1"
+  },
+  "optionalDependencies": {
+    "tizen": "https://github.com/reisxd/tizen.js/tarball/main"
+  },
+  "peerDependencies": {
+    "@tizen-toolbox/fetch-lite": "*"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

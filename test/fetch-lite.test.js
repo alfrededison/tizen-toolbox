@@ -3,7 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('http');
-const { resolveGitHubRelease } = require('../packages/fetch-lite');
+const https = require('https');
+const forge = require('node-forge');
+const fetchLite = require('../packages/fetch-lite');
+const { resolveGitHubRelease } = fetchLite;
 
 const asset = (name) => ({ name, browser_download_url: 'https://dl/' + name, size: 1000 });
 const found = (name) => ({ name, url: 'https://dl/' + name, size: 1000 });
@@ -58,4 +61,72 @@ test('several packages in a release are all returned, none picked', async (t) =>
     assert.deepStrictEqual(await names('me/tools:App.wgt'), ['App.wgt']);
     assert.deepStrictEqual(await names('me/tools:app.wgt'), ['app.wgt']);
     assert.deepStrictEqual(await names('me/tools:APP.wgt'), ['App.wgt', 'app.wgt']);
+});
+
+// An HTTPS server with a certificate nobody signed. `redirects` maps a path
+// to the address it redirects to.
+function startSelfSignedSite(files, redirects = {}) {
+    const keys = forge.pki.rsa.generateKeyPair(2048);
+    const cert = forge.pki.createCertificate();
+    cert.publicKey = keys.publicKey;
+    cert.serialNumber = '01';
+    cert.validity.notBefore = new Date(Date.now() - 86400000);
+    cert.validity.notAfter = new Date(Date.now() + 86400000);
+    const name = [{ name: 'commonName', value: 'localhost' }];
+    cert.setSubject(name);
+    cert.setIssuer(name);
+    cert.setExtensions([{ name: 'subjectAltName', altNames: [{ type: 2, value: 'localhost' }, { type: 7, ip: '127.0.0.1' }] }]);
+    cert.sign(keys.privateKey, forge.md.sha256.create());
+    const pem = forge.pki.certificateToPem(cert);
+    const server = https.createServer({ key: forge.pki.privateKeyToPem(keys.privateKey), cert: pem }, (req, res) => {
+        if (redirects[req.url]) { res.writeHead(302, { Location: redirects[req.url] }); return res.end(); }
+        if (files[req.url] === undefined) { res.statusCode = 404; return res.end('not found'); }
+        res.end(files[req.url]);
+    });
+    return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({
+        url: `https://localhost:${server.address().port}`,
+        pem,
+        close: () => new Promise((r) => { server.close(r); server.closeAllConnections && server.closeAllConnections(); })
+    })));
+}
+
+test('download: size cap per call, and the GitHub API address can be pointed elsewhere', async (t) => {
+    const server = http.createServer((req, res) => res.end('x'.repeat(5000)));
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    t.after(() => new Promise((r) => server.close(r)));
+    const url = `http://127.0.0.1:${server.address().port}/file`;
+    assert.strictEqual((await fetchLite.download(url, {})).length, 5000);
+    assert.strictEqual((await fetchLite.download(url, { maxBytes: 5000 })).length, 5000);
+    await assert.rejects(fetchLite.download(url, { maxBytes: 4999 }), /larger than 4999 bytes/);
+
+    const before = process.env.TBOX_GITHUB_API;
+    t.after(() => { if (before === undefined) delete process.env.TBOX_GITHUB_API; else process.env.TBOX_GITHUB_API = before; });
+    delete process.env.TBOX_GITHUB_API;
+    assert.strictEqual(fetchLite.githubApi('/repos/a/b'), 'https://api.github.com/repos/a/b');
+    process.env.TBOX_GITHUB_API = 'http://127.0.0.1:9';
+    assert.strictEqual(fetchLite.githubApi('/repos/a/b'), 'http://127.0.0.1:9/repos/a/b');
+});
+
+test('download: a certificate that cannot be checked is retried without verification, unless strictTls', async (t) => {
+    const plain = http.createServer((req, res) => res.end('plain'));
+    await new Promise((r) => plain.listen(0, '127.0.0.1', r));
+    const site = await startSelfSignedSite({ '/file': 'content' }, { '/down': `http://127.0.0.1:${plain.address().port}/file` });
+    t.after(() => Promise.all([site.close(), new Promise((r) => plain.close(r))]));
+
+    // For TVs with outdated root certificates: say so and go on.
+    const said = [];
+    assert.strictEqual((await fetchLite.download(site.url + '/file', {}, (m) => said.push(m))).toString(), 'content');
+    assert.match(said.join('\n'), /without verification/i);
+    assert.strictEqual((await fetchLite.download(site.url + '/file')).toString(), 'content', 'also with no options at all');
+
+    await assert.rejects(fetchLite.download(site.url + '/file', { strictTls: true }), /self.signed|certificate/i);
+
+    // With the certificate trusted, strictTls downloads, but does not follow
+    // a redirect from https down to http; other downloads still do.
+    const before = https.globalAgent.options.ca;
+    https.globalAgent.options.ca = [site.pem];
+    t.after(() => { https.globalAgent.options.ca = before; });
+    assert.strictEqual((await fetchLite.download(site.url + '/file', { strictTls: true })).toString(), 'content');
+    await assert.rejects(fetchLite.download(site.url + '/down', { strictTls: true }), /redirect from https to http:/);
+    assert.strictEqual((await fetchLite.download(site.url + '/down', {})).toString(), 'plain');
 });

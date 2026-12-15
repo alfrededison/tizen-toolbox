@@ -2,7 +2,7 @@
   "name": "tizen-toolbox",
   "version": "1.0.0",
   "private": true,
-  "description": "Self-made Samsung Tizen TV apps that use Developer Mode host 127.0.0.1: a LAN app installer and a YouTube mod.",
+  "description": "Self-made Samsung Tizen TV tools that use Developer Mode host 127.0.0.1: a LAN app installer, and the shared packages other apps are built with.",
   "license": "GPL-3.0-only",
   "repository": {
     "type": "git",
@@ -13,24 +13,45 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "node scripts/build.js",
-    "build:installer": "node scripts/build.js installer",
-    "bump:installer": "node scripts/bump.js installer",
-    "bump:ytmod": "node scripts/bump.js ytmod",
-    "sign": "node scripts/sign.js",
-    "cert": "node scripts/cert.js",
-    "push": "node scripts/push.js",
+    "build": "node packages/dev-tools/build.js",
+    "build:installer": "node packages/dev-tools/build.js installer",
+    "bump:installer": "node packages/dev-tools/bump.js installer",
+    "bump:packages": "node packages/dev-tools/bump.js packages",
+    "pack": "node scripts/pack.js",
+    "sign": "node packages/dev-tools/sign.js",
+    "cert": "node packages/dev-tools/cert.js",
+    "push": "node packages/dev-tools/push.js",
     "test": "node --test test/*.test.js"
   },
-  "devDependencies": {
-    "@babel/core": "^7.26.0",
-    "@babel/preset-env": "^7.26.0",
-    "@vercel/ncc": "^0.38.3",
-    "acorn": "^8.14.0",
-    "jszip": "^3.10.1"
-  },
-  "optionalDependencies": {
-    "tizen": "https://github.com/reisxd/tizen.js/tarball/main"
+  "tbox": {
+    "bump": {
+      "installer": {
+        "label": "Installer",
+        "tag": "v",
+        "dirs": [
+          "apps/installer"
+        ],
+        "lock": [
+          "apps/installer"
+        ]
+      },
+      "packages": {
+        "label": "Shared packages",
+        "tag": "packages-v",
+        "dirs": [
+          ".",
+          "packages/sdb-core",
+          "packages/fetch-lite",
+          "packages/dev-tools"
+        ],
+        "lock": [
+          "",
+          "packages/sdb-core",
+          "packages/fetch-lite",
+          "packages/dev-tools"
+        ]
+      }
+    }
   },
   "engines": {
     "node": ">=18"

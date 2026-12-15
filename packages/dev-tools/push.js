@@ -3,7 +3,7 @@
 
 // Sends a .wgt/.tpk to the TV Installer over the LAN.
 //
-//   npm run push -- dist/ytmod.wgt --tv 192.168.1.20 --pin 123456
+//   npm run push -- dist/app.wgt --tv 192.168.1.20 --pin 123456
 //   npm run push -- --url owner/repo          # TV downloads the latest GitHub release (asks which package if it has several)
 //   npm run push -- --updates                 # check the apps installed from GitHub for newer releases
 //   npm run push -- --cert                    # upload certs/ so the TV signs every install
@@ -16,10 +16,12 @@ const path = require('path');
 const http = require('http');
 const readline = require('readline');
 
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = require('./lib/root');
 const RC = path.join(ROOT, '.tvrc.json');
 const { signingConfig } = require('./lib/sign');
-const { RELEASE_SPEC_RE } = require('../packages/fetch-lite');
+// The same owner/repo[:name] syntax the Installer accepts. A peer dependency:
+// every project that uses these tools has it (as a workspace or a dependency).
+const { RELEASE_SPEC_RE } = require('@tizen-toolbox/fetch-lite');
 
 function parseArgs(argv) {
     const out = { files: [] };
