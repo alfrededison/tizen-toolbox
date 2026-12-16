@@ -23,16 +23,26 @@
       <div class="warn" id="setupText"></div>
     </section>
 
-    <section id="appsBox">
-      <div class="sectionTitle">Installed apps <span class="hint">▲▼ select · OK actions · BACK exit</span></div>
-      <div id="apps"></div>
-      <div id="actions" class="hidden">
-        <span class="btn" data-act="launch">Open</span>
-        <span class="btn danger" data-act="uninstall">Uninstall</span>
-        <span class="btn" data-act="cancel">Cancel</span>
-      </div>
-      <div id="notice" class="hidden"></div>
-    </section>
+    <div id="lists">
+      <section class="listBox">
+        <div class="sectionTitle">Installed apps <span class="hint">▲▼ select · OK actions · BACK exit</span></div>
+        <div id="apps" class="list"></div>
+        <div id="actions" class="actions hidden">
+          <span class="btn" data-act="launch">Open</span>
+          <span class="btn danger" data-act="uninstall">Uninstall</span>
+          <span class="btn" data-act="cancel">Cancel</span>
+        </div>
+        <div id="notice" class="notice hidden"></div>
+      </section>
+
+      <section class="listBox">
+        <div class="sectionTitle">Installed from GitHub <span class="hint">◀▶ switch list · OK actions</span></div>
+        <div class="checkRow"><span id="checkUpdates" class="btn">Check for updates</span></div>
+        <div id="sources" class="list"></div>
+        <div id="sourceActions" class="actions hidden"></div>
+        <div id="sourceNotice" class="notice hidden"></div>
+      </section>
+    </div>
 
     <section id="logBox">
       <div class="sectionTitle">Activity</div>

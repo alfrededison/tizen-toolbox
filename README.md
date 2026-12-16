@@ -80,13 +80,13 @@ Any `.wgt` / `.tpk` works, whoever built it: the Installer drops the package's o
   npm run push -- some-app.wgt --tv 192.168.1.20 --pin 123456    # remembered in .tvrc.json
   npm run push -- --url jellyfin/jellyfin-tizen                   # asks which package when the release has several
   ```
-- **On the TV:** the app list supports Open and Uninstall with the remote (▲▼, OK, BACK).
+- **On the TV:** the app list supports Open and Uninstall with the remote (▲▼, OK, BACK). Beside it (◀▶ to switch) are the apps installed from GitHub, with their source, release and whether the last check found a newer one. **Check for updates** above them asks GitHub again, and OK on an app with a newer release offers **Update** (or **Install** for an app no longer on the TV).
 
 The Installer's service starts at boot, so uploads work without opening the app — but the PIN changes on every TV restart, so open the app to read it.
 
 ### Checking for updates
 
-The Installer remembers where each app installed from a GitHub release came from (`owner/repo`, the file and the release tag), in its private storage on the TV. The browser page lists them under *Installed from GitHub*: **Check for updates** asks GitHub for the newest release of each, and **Update** installs it. From a checkout, `npm run push -- --updates` runs the same check and prints the command for each update. When the new release has several packages and none has the file name installed before, the page lists them under the app for you to choose. A source is forgotten when you uninstall the app through the Installer, when you install a file or a plain URL over it, or with **Forget** (the app stays installed). An app removed in the TV's own settings stays in the list as *no longer on the TV*, with **Install** to put it back.
+The Installer remembers where each app installed from a GitHub release came from (`owner/repo`, the file and the release tag), in its private storage on the TV. The browser page lists them under *Installed from GitHub*: **Check for updates** asks GitHub for the newest release of each, and **Update** installs it. From a checkout, `npm run push -- --updates` runs the same check and prints the command for each update. When the new release has several packages and none has the file name installed before, the page lists them under the app for you to choose. The list on the TV screen checks and updates the same way, except that such a choice has to be made on the browser page. A source is forgotten when you uninstall the app through the Installer, when you install a file or a plain URL over it, or with **Forget** (the app stays installed). An app removed in the TV's own settings stays in the list as *no longer on the TV*, with **Install** to put it back.
 
 Re-signing means an app is installed under your author certificate. An app that is already on the TV with someone else's signature can't be updated that way: uninstall it once, then install it through the Installer.
 
