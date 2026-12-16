@@ -115,6 +115,7 @@
         var box = $('apps');
         if (!apps.length) {
             box.innerHTML = '<div class="appRow">No apps listed yet</div>';
+            renderActions();
             return;
         }
         var html = '';
@@ -187,7 +188,10 @@
             var keepId = apps[focusIndex] && apps[focusIndex].id;
             apps = data.apps || [];
             focusIndex = 0;
-            for (var i = 0; i < apps.length; i++) if (apps[i].id === keepId) focusIndex = i;
+            var kept = false;
+            for (var i = 0; i < apps.length; i++) if (apps[i].id === keepId) { focusIndex = i; kept = true; }
+            // The action bar was for an app that is gone: don't let it act on another one.
+            if (!kept) { actionMode = false; confirmUninstall = false; }
             renderApps();
         });
     }
