@@ -44,11 +44,22 @@
   #sources td:first-child { width:100%; }
   #sources td.state { text-align:right; white-space:nowrap; padding-right:12px; color:var(--muted); }
   #sources td.state b { color:var(--accent); font-weight:600; }
+  #sources td.state .bad { display:inline-block; max-width:260px; white-space:normal; overflow-wrap:anywhere; }
   #sources tr.pick td { border-top:0; padding-top:0; }
   #sources tr.pick .choices { margin-top:0; }
   label.chk { color:var(--muted); font-size:13px; display:flex; gap:6px; align-items:center; }
   label.file { color:var(--muted); font-size:13px; display:flex; flex-direction:column; gap:4px; flex:1 1 220px; min-width:0; }
   #certInfo { margin:0 0 10px; }
+  /* Phones: the name and id/source get a line of their own, with the state and buttons below. */
+  @media (max-width: 600px) {
+    #apps, #apps tbody, #sources, #sources tbody { display:block; }
+    #apps tr, #sources tr { display:flex; flex-wrap:wrap; align-items:center; padding:8px 4px; border-top:1px solid var(--line); }
+    #apps td, #sources td { border-top:0; padding:0; }
+    #apps td:first-child, #sources td:first-child { flex:0 0 100%; min-width:0; }
+    #apps td.ver, #sources td.state { flex:1 1 30%; min-width:0; margin-top:6px; text-align:left; white-space:normal; }
+    #apps td.actions, #sources td.actions { margin-top:6px; }
+    #sources tr.pick { border-top:0; padding-top:0; }
+  }
 </style>
 </head>
 <body>
