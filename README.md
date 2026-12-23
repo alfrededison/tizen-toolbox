@@ -6,7 +6,7 @@ One app, and the packages it shares with others:
 
 | Path | What it is | Status |
 | --- | --- | --- |
-| `apps/installer` | **TV Installer** — install `.wgt`/`.tpk` over your LAN from a phone/computer browser or `npm run push`, list/open/uninstall apps. | v1.2.0, tested on a Tizen 6.5 TV |
+| `apps/installer` | **TV Installer** — install `.wgt`/`.tpk` over your LAN from a phone/computer browser or `npm run push`, list/open/uninstall apps. | v1.3.0, tested on a Tizen 6.5 TV |
 | `packages/sdb-core` | Minimal SDB client (handshake, shell, `vd_appinstall`, `vd_appuninstall`, `debug`), with a fake sdbd for tests. | tested against the fake sdbd |
 | `packages/fetch-lite` | Small HTTP(S) downloader (redirects, size cap, GitHub release lookup). | |
 | `packages/tizen-sign` | ES5 port of tizen.js's signer, so the Installer can sign packages on the TV. | |
@@ -15,6 +15,31 @@ One app, and the packages it shares with others:
 **YT Mod** (YouTube TV with TizenTube and Screen Time) lives in its own repo now: [alfrededison/tizen-ytmod](https://github.com/alfrededison/tizen-ytmod). It is built with `sdb-core`, `fetch-lite` and `dev-tools` from here (see [Shared packages](#shared-packages)).
 
 Why: TizenBrew and TizenTube keep breaking, and keeping the host on 127.0.0.1 used to block installing other apps. With the Installer on the TV, the host can stay on 127.0.0.1 permanently and every other app (including [YT Mod](https://github.com/alfrededison/tizen-ytmod)) is installed from the TV itself.
+
+## Screenshots
+
+Taken with sample data; the address, PIN, DUID, apps and versions are examples.
+
+**On the TV**
+
+![TV Installer on the TV: address and PIN, installed apps, and apps installed from GitHub](docs/screenshots/tv-main.png)
+
+| Open or uninstall an app | Update an app from GitHub | Host PC IP is not 127.0.0.1 yet |
+| --- | --- | --- |
+| ![Open, Uninstall and Cancel buttons under the app list](docs/screenshots/tv-app-actions.png) | ![Update and Cancel buttons under the GitHub list](docs/screenshots/tv-update.png) | ![Warning explaining how to set the Host PC IP](docs/screenshots/tv-setup.png) |
+
+**In a phone or computer browser**
+
+| Install and check for updates | Choose a package from a release | Signing certificate and apps |
+| --- | --- | --- |
+| ![Browser page on a phone: PIN, install and GitHub list](docs/screenshots/web-phone.png) | ![List of the packages in a GitHub release](docs/screenshots/web-phone-choose.png) | ![Signing certificate and app list on a phone](docs/screenshots/web-phone-cert-apps.png) |
+
+<details>
+<summary>The whole page on a computer</summary>
+
+![The whole browser page on a computer](docs/screenshots/web-desktop.png)
+
+</details>
 
 ## One-time setup
 

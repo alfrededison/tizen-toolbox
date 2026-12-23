@@ -118,7 +118,13 @@
         var lines = [];
         for (var i = 0; i < s.log.length; i++) lines.push(s.log[i].t.slice(11, 19) + '  ' + s.log[i].msg);
         var logEl = $('log');
-        logEl.textContent = lines.slice(-9).join('\n');
+        lines = lines.slice(-9);
+        logEl.textContent = lines.join('\n');
+        // Drop the oldest lines until the newest fit: long ones wrap, and the font differs per TV.
+        while (lines.length > 1 && logEl.scrollHeight > logEl.clientHeight) {
+            lines.shift();
+            logEl.textContent = lines.join('\n');
+        }
     }
 
     function renderApps() {
