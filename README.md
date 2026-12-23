@@ -6,7 +6,7 @@ One app, and the packages it shares with others:
 
 | Path | What it is | Status |
 | --- | --- | --- |
-| `apps/installer` | **TV Installer** — install `.wgt`/`.tpk` over your LAN from a phone/computer browser or `npm run push`, list/open/uninstall apps. | v1.2.0, tested on a Tizen 6.5 TV |
+| `apps/installer` | **TV Installer** — install `.wgt`/`.tpk` over your LAN from a phone/computer browser or `npm run push`, list/open/uninstall apps. | v1.3.0, tested on a Tizen 6.5 TV |
 | `packages/sdb-core` | Minimal SDB client (handshake, shell, `vd_appinstall`, `vd_appuninstall`, `debug`), with a fake sdbd for tests. | tested against the fake sdbd |
 | `packages/fetch-lite` | Small HTTP(S) downloader (redirects, size cap, GitHub release lookup). | |
 | `packages/tizen-sign` | ES5 port of tizen.js's signer, so the Installer can sign packages on the TV. | |
