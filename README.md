@@ -16,6 +16,31 @@ One app, and the packages it shares with others:
 
 Why: TizenBrew and TizenTube keep breaking, and keeping the host on 127.0.0.1 used to block installing other apps. With the Installer on the TV, the host can stay on 127.0.0.1 permanently and every other app (including [YT Mod](https://github.com/alfrededison/tizen-ytmod)) is installed from the TV itself.
 
+## Screenshots
+
+Taken with sample data; the address, PIN, DUID, apps and versions are examples.
+
+**On the TV**
+
+![TV Installer on the TV: address and PIN, installed apps, and apps installed from GitHub](docs/screenshots/tv-main.png)
+
+| Open or uninstall an app | Update an app from GitHub | Host PC IP is not 127.0.0.1 yet |
+| --- | --- | --- |
+| ![Open, Uninstall and Cancel buttons under the app list](docs/screenshots/tv-app-actions.png) | ![Update and Cancel buttons under the GitHub list](docs/screenshots/tv-update.png) | ![Warning explaining how to set the Host PC IP](docs/screenshots/tv-setup.png) |
+
+**In a phone or computer browser**
+
+| Install and check for updates | Choose a package from a release | Signing certificate and apps |
+| --- | --- | --- |
+| ![Browser page on a phone: PIN, install and GitHub list](docs/screenshots/web-phone.png) | ![List of the packages in a GitHub release](docs/screenshots/web-phone-choose.png) | ![Signing certificate and app list on a phone](docs/screenshots/web-phone-cert-apps.png) |
+
+<details>
+<summary>The whole page on a computer</summary>
+
+![The whole browser page on a computer](docs/screenshots/web-desktop.png)
+
+</details>
+
 ## One-time setup
 
 Samsung TVs only install packages whose **distributor certificate is issued by Samsung and lists the TV's DUID**; anything else fails with `Check certificate error : :Invalid signature …`. They also only accept an update signed with the **same author certificate** as the installed copy. So the Installer is installed once with your Samsung certificate, and then signs everything it installs with that same certificate.
